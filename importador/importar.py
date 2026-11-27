@@ -7,6 +7,7 @@
 import datetime
 import os
 import sys
+import time
 from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -81,7 +82,8 @@ def importar_partidos(R, partidos, jugadores):
                     jugadores[pid] = dict(v, division=nombres.get(tid, str(tid)), estado="activo", datos_de=fecha)
                 elif fecha >= jugadores[pid].get("datos_de", ""):
                     # el partido mas reciente manda: atributos, habilidades, subidas y coste actuales
-                    for k in ("ma", "st", "ag", "pa", "av", "habilidades", "lesiones", "subidas", "coste", "posicion", "nombre"):
+                    for k in ("ma", "st", "ag", "pa", "av", "habilidades", "lesiones", "subidas", "coste", "posicion", "nombre",
+                              "icono", "icono_fila", "icono_filas"):
                         if k in v:
                             jugadores[pid][k] = v[k]
                     jugadores[pid]["datos_de"] = fecha
@@ -288,6 +290,23 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
             "jornadas": jornadas, "managers": orden, "origen": "web" if web else "fichero"}, puntos_jugadores
 
 
+def descargar_iconos(jugadores):
+    """Baja una sola vez cada icono de FUMBBL (usados con permiso) a web/iconos, para servirlos desde nuestra web."""
+    carpeta = os.path.join(F.RAIZ, "web", "iconos")
+    os.makedirs(carpeta, exist_ok=True)
+    faltan = sorted({j["icono"] for j in jugadores.values() if j.get("icono")} - {f.split(".")[0] for f in os.listdir(carpeta)})
+    nuevos = 0
+    for ic in faltan:
+        datos = F.get(f"https://cdn.fumbbl.com/i/{ic}", binario=True)
+        if datos and datos[:4] in (b"GIF8", b"\x89PNG") or (datos and datos[:3] == b"\xff\xd8\xff"):
+            with open(os.path.join(carpeta, f"{ic}.png"), "wb") as f:
+                f.write(datos)
+            nuevos += 1
+        time.sleep(0.2)   # sin agobiar a FUMBBL
+    if faltan:
+        log(f"Iconos nuevos descargados: {nuevos} de {len(faltan)}")
+
+
 def resumen_servidor(partidos, jugadores):
     """Fichero pequeño para el servidor de la web (que tiene muy poco tiempo de calculo por peticion):
     precio, tipo, estado y equipo de cada jugador; cuando murio; quien ha jugado cada jornada; equipos de la liga."""
@@ -330,6 +349,10 @@ def main():
         ok = False
         log(f"FALLO al importar: {e}")
         calendario = {}
+    try:
+        descargar_iconos(jugadores)
+    except Exception as e:  # noqa: BLE001
+        log(f"  ! no se pudieron bajar los iconos: {e}")
     F.guardar_json(os.path.join(F.DATOS, "partidos.json"), partidos)
     F.guardar_json(os.path.join(F.DATOS, "jugadores.json"), jugadores)
     if calendario:

@@ -2,6 +2,7 @@
 import gzip
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -171,6 +172,16 @@ def _turnovers(rep, equipo_de, id_local):
     return res
 
 
+def _icono(j, pp):
+    """Icono de FUMBBL del jugador (tira de 4 columnas y una fila por variante)."""
+    url = j.get("urlIconSet") or pp.get("urlIconSet") or ""
+    m = re.search(r"(\d+)", str(url))
+    if not m:
+        return {}
+    filas = max(1, int(pp.get("nrOfIcons") or 1))
+    return {"icono": m.group(1), "icono_fila": min(max(0, int(j.get("positionIconIndex") or 0)), filas - 1), "icono_filas": filas}
+
+
 def leer_partido(rep, R):
     """Devuelve (jugadores, detalle, resumen).
     jugadores: datos de cada jugador al empezar el partido.
@@ -196,7 +207,8 @@ def leer_partido(rep, R):
                               "ma": j.get("movement"), "st": j.get("strength"), "ag": j.get("agility"),
                               "pa": j.get("passing"), "av": j.get("armour"),
                               "habilidades": list(j.get("skillArray") or []),
-                              "lesiones": list(j.get("lastingInjuries") or [])}
+                              "lesiones": list(j.get("lastingInjuries") or []),
+                              **_icono(j, pp)}
     _repartir_coste_parejas(jugadores)
     detalle = {}
 

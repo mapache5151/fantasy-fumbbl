@@ -25,7 +25,7 @@ async function cargar(forzar) {
 
 function filaJugador(pid, extra = "") {
   const j = J()[pid] || { nombre: pid };
-  return `<b>${esc(j.nombre)}</b> <span class="sub">${esc(j.posicion || "")} · ${esc(j.equipo_nombre || "")}</span>${window.statsJugador ? window.statsJugador(j) : ""}
+  return `${window.iconoJugador ? window.iconoJugador(j, 36) : ""}<b>${esc(j.nombre)}</b> <span class="sub">${esc(j.posicion || "")} · ${esc(j.equipo_nombre || "")}</span>${window.statsJugador ? window.statsJugador(j) : ""}
     <div class="sub">Precio ${k(precio(pid))} · ${Math.round(ptsJ(pid) * 10) / 10} puntos${extra}</div>`;
 }
 
@@ -60,7 +60,7 @@ function vistaMiEquipo() {
       return `<div class="tarjeta"><label class="fila" style="margin:0"><input type="checkbox" data-conv="${esc(pid)}" ${conv.has(pid) ? "checked" : ""} ${bloqueado ? "disabled" : ""}>
         <span>${conv.has(pid) ? "Convocado" : "Suplente"}${bloqueado ? " · ya jugó esta jornada" : ""}</span></label>
         ${filaJugador(pid, ` · cláusula ${k(p.clausula)}${proteccionTxt(p)}`)}
-        <div class="fila"><button class="btn sec" data-vender="${esc(pid)}">Venta rápida ${k(Math.round(precio(pid) * 0.8 * 10) / 10)}</button>
+        <div class="fila">${(p.protegido_hasta > ahora() || p.revancha_hasta > ahora()) ? "" : `<button class="btn sec" data-vender="${esc(pid)}">Venta rápida ${k(Math.round(precio(pid) * 0.8 * 10) / 10)}</button>`}
         <input class="corto" type="number" min="1" placeholder="k" data-blinda-k="${esc(pid)}"><button class="btn sec" data-blindar="${esc(pid)}">Blindar</button></div></div>`;
     }).join("") || `<p class="sub">No tienes jugadores.</p>`}</div>
     <div class="caja" style="margin-top:14px"><h3>Ofertas</h3>${ofertas.length ? ofertas.map((o) => {

@@ -1,5 +1,6 @@
-Importacion: 2026-11-27T22:32Z
+Importacion: 2026-11-27T22:39Z
 Reprocesando todos los partidos desde cero
 Partidos nuevos importados: 156 (total 156)
+Iconos nuevos descargados: 176 de 176
 Managers leidos de la web: 2
 Jugadores: 1619 | managers en la clasificacion: 2
