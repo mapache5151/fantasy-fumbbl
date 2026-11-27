@@ -1,0 +1,45 @@
+name: Repartir jugadores
+
+on:
+  workflow_dispatch:
+    inputs:
+      semilla:
+        description: "Semilla publica del sorteo (por ejemplo la fecha y la hora del reparto)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: datos-fantasy
+  cancel-in-progress: false
+
+jobs:
+  repartir:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Recuperar repeticiones ya descargadas
+        uses: actions/cache@v4
+        with:
+          path: cache_repeticiones
+          key: repeticiones-${{ github.run_id }}
+          restore-keys: repeticiones-
+      - name: Repartir a los managers sin plantilla
+        env:
+          SEMILLA: ${{ github.event.inputs.semilla }}
+        run: python importador/repartir.py --semilla "$SEMILLA"
+      - name: Recalcular la clasificacion
+        run: python importador/importar.py --sin-despedidos
+      - name: Guardar datos
+        env:
+          SEMILLA: ${{ github.event.inputs.semilla }}
+        run: |
+          git config user.name "fantasy-bot"
+          git config user.email "fantasy-bot@users.noreply.github.com"
+          git add web/datos registro
+          git commit -m "Reparto de jugadores (semilla: $SEMILLA)" || echo "Sin cambios"
+          git pull --rebase && git push

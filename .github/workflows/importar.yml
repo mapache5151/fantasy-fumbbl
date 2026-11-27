@@ -6,7 +6,11 @@ on:
   workflow_dispatch:        # boton "Run workflow" para lanzarlo a mano
 
 permissions:
-  contents: write           # para guardar el registro y que GitHub no desactive la tarea a los 60 dias
+  contents: write           # para guardar los datos y que GitHub no desactive la tarea a los 60 dias
+
+concurrency:
+  group: datos-fantasy      # nunca dos procesos escribiendo a la vez
+  cancel-in-progress: false
 
 jobs:
   importar:
@@ -16,16 +20,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install firebase-admin
-      - name: Comprobar conexion con FUMBBL y Firebase
-        env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-        run: python importador/comprobar_conexion.py
-      - name: Guardar registro
+      - name: Recuperar repeticiones ya descargadas
+        uses: actions/cache@v4
+        with:
+          path: cache_repeticiones
+          key: repeticiones-${{ github.run_id }}
+          restore-keys: repeticiones-
+      - name: Importar partidos y calcular la clasificacion
+        run: python importador/importar.py
+      - name: Guardar datos
         if: always()
         run: |
           git config user.name "fantasy-bot"
           git config user.email "fantasy-bot@users.noreply.github.com"
-          git add registro/
-          git commit -m "Registro de la importacion" || echo "Sin cambios"
-          git push
+          git add web/datos registro
+          git commit -m "Datos actualizados" || echo "Sin cambios"
+          git pull --rebase && git push
