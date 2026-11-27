@@ -1,0 +1,3 @@
+Ejecucion: 2026-11-27 16:06 UTC
+FUMBBL OK: lista de partidos HTTP 200 (25), calendario 1a Div HTTP 200 (19/91 jugados)
+FIREBASE OK: escrito estado/importador
