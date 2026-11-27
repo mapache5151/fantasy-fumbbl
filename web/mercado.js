@@ -25,7 +25,7 @@ async function cargar(forzar) {
 
 function filaJugador(pid, extra = "") {
   const j = J()[pid] || { nombre: pid };
-  return `${window.iconoJugador ? window.iconoJugador(j, 36) : ""}<b>${esc(j.nombre)}</b> <span class="sub">${esc(j.posicion || "")} · ${esc(j.equipo_nombre || "")}${j.entrenador ? ` · entrenador <b>${esc(j.entrenador)}</b>` : ""}</span>${window.statsJugador ? window.statsJugador(j, pid) : ""}
+  return `${window.iconoJugador ? window.iconoJugador(j, 36) : ""}<b>${esc(j.nombre)}</b>${window.chipEstado ? window.chipEstado(j) : ""} <span class="sub">${esc(j.posicion || "")} · ${esc(j.equipo_nombre || "")}${j.entrenador ? ` · entrenador <b>${esc(j.entrenador)}</b>` : ""}</span>${window.statsJugador ? window.statsJugador(j, pid) : ""}
     <div class="sub">Precio ${k(precio(pid))} · ${Math.round(ptsJ(pid) * 10) / 10} puntos${extra}</div>`;
 }
 
@@ -82,15 +82,17 @@ function vistaMiEquipo() {
       ${jor.cerrada ? `<span class="chip cerrada">terminada · ${ptsJor === null || ptsJor === undefined ? "no participabas" : num(ptsJor) + " puntos"}</span>`
         : `<button class="btn" id="guardarConv">Guardar convocados</button> <span class="sub" id="cuentaConv">${[...conv].filter((p) => jug.includes(p)).length}/11</span>`}</div>
     <p class="sub">${jor.cerrada ? "Jornada terminada: los convocados están bloqueados. Se muestran los puntos de cada jugador en esa jornada."
-      : `Marca como mucho 11 convocados para la jornada ${jor.n}. Si no haces convocatoria para una jornada, se usa la de la jornada anterior. Los jugadores que ya han jugado su partido de esta jornada no se pueden cambiar. Si te faltan convocados (vendido, robado o muerto), se completa solo con tu suplente de más valor.`}</p></div>
+      : `Marca como mucho 11 convocados para la jornada ${jor.n}. Si no haces convocatoria para una jornada, se usa la de la jornada anterior. Los jugadores que ya han jugado su partido de esta jornada no se pueden cambiar. Si te faltan convocados (vendido, robado o muerto), se completa solo con tu suplente de más valor. En amarillo, los lesionados que se pierden el partido de esta jornada: convocarlos no da puntos.`}</p></div>
     <div class="tarjetas">${jug.map((pid) => {
       const p = M.datos.propiedad[pid] || {};
       const esConv = conv.has(pid);
       const bloqueado = jor.cerrada || jugado.has(pid);
       const puntos = pj(pid);
-      return `<div class="tarjeta" style="border-left:5px solid ${esConv ? "var(--verde)" : "var(--rojo)"}">
+      const lesion = (J()[pid] || {}).pierde_jornada === jor.n;   // se pierde el partido de esta jornada
+      const color = lesion ? "#e0b23a" : esConv ? "var(--verde)" : "var(--rojo)";
+      return `<div class="tarjeta" data-lesion="${lesion ? 1 : ""}" style="border-left:5px solid ${color}">
         <label class="fila" style="margin:0"><input type="checkbox" data-conv="${esc(pid)}" ${esConv ? "checked" : ""} ${bloqueado ? "disabled" : ""}>
-        <span style="color:${esConv ? "var(--verde)" : "var(--rojo)"};font-weight:700">${esConv ? "Convocado" : "No convocado"}</span>
+        <span style="color:${color};font-weight:700">${lesion ? `Lesionado: se pierde la jornada ${jor.n}${esConv ? " (convocado)" : ""}` : esConv ? "Convocado" : "No convocado"}</span>
         ${jor.cerrada || jugado.has(pid) ? `<span class="sub">${puntos === undefined ? "no jugó" : `${num(puntos)} pts`}${jor.cerrada && puntuaron.has(pid) ? " · contó" : ""}</span>` : ""}</label>
         ${filaJugador(pid, ` · cláusula ${k(p.clausula)}${proteccionTxt(p)}`)}
         <div class="fila">${(p.protegido_hasta > ahora() || p.revancha_hasta > ahora()) ? "" : `<button class="btn sec" data-vender="${esc(pid)}">Venta rápida ${k(Math.round(precio(pid) * 0.8 * 10) / 10)}</button>`}
@@ -201,8 +203,11 @@ window.trasPintarMercado = () => {
   const sj = $("#selJornadaConv"); if (sj) sj.onchange = () => { M.jornada = Number(sj.value); window.pintar(); };
   document.querySelectorAll("[data-conv]").forEach((c) => (c.onchange = () => {
     const t = c.closest(".tarjeta"), s = t.querySelector("label span");
-    t.style.borderLeftColor = c.checked ? "var(--verde)" : "var(--rojo)";
-    s.textContent = c.checked ? "Convocado" : "No convocado"; s.style.color = c.checked ? "var(--verde)" : "var(--rojo)";
+    if (t.dataset.lesion) s.textContent = `Lesionado: se pierde la jornada ${M.jornada}${c.checked ? " (convocado)" : ""}`;
+    else {
+      t.style.borderLeftColor = c.checked ? "var(--verde)" : "var(--rojo)";
+      s.textContent = c.checked ? "Convocado" : "No convocado"; s.style.color = c.checked ? "var(--verde)" : "var(--rojo)";
+    }
     const cc = $("#cuentaConv"); if (cc) cc.textContent = document.querySelectorAll("[data-conv]:checked").length + "/11";
   }));
   const g = $("#guardarConv");

@@ -87,6 +87,9 @@ def importar_partidos(R, partidos, jugadores):
                         if k in v:
                             jugadores[pid][k] = v[k]
                     jugadores[pid]["datos_de"] = fecha
+            for pid in resumen.get("pierden_proximo", []):
+                if pid in jugadores and isinstance(ronda, int):
+                    jugadores[pid]["pierde_jornada"] = max(jugadores[pid].get("pierde_jornada") or 0, ronda + 1)
             for pid in resumen["muertos"]:
                 if pid in jugadores:
                     jugadores[pid]["estado"] = "muerto"

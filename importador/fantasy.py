@@ -283,6 +283,16 @@ def leer_partido(rep, R):
             suma(ultimo_faltero, "expulsado_falta")
             suma(ultimo_faltero, "turnover_propio")
 
+    # el resultado final de FUMBBL manda (apotecario, etc.): la ultima baja de cada jugador toma su lesion final
+    final = {}
+    for clave in ("teamResultHome", "teamResultAway"):
+        for p in (gr.get(clave) or {}).get("playerResults", []):
+            if p.get("seriousInjury"):
+                final[p.get("playerId")] = str(p["seriousInjury"])
+    for d, h in ultima_de.items():
+        if d in final and (h["estado"] or 0) >= 6 and not h["regenerado"]:
+            h["estado"], h["si"] = (8, final[d]) if "dead" in final[d].lower() else (7, final[d])
+
     for pid in _turnovers(rep, equipo_de, g["teamHome"]["teamId"]):
         suma(pid, "turnover_propio")
 
@@ -319,9 +329,16 @@ def leer_partido(rep, R):
             victima = jugadores.get(h["def"], {})
             if victima.get("tipo") == "Star":
                 suma(atk, "extra_muerte_star_player_por_cada_50k", int((victima.get("coste") or 0) // 50000))
+    # se pierden el proximo partido: lesion seria (Seriously Hurt, Serious Injury o lesion permanente), no muertos
+    mng = []
+    for clave in ("teamResultHome", "teamResultAway"):
+        for p in (gr.get(clave) or {}).get("playerResults", []):
+            si = str(p.get("seriousInjury") or "")
+            if si and "dead" not in si.lower() and p.get("playerId") not in muertos:
+                mng.append(p.get("playerId"))
     resumen = {"local": dict(equipos["local"], marcador=marcador["local"]),
                "visitante": dict(equipos["visitante"], marcador=marcador["visitante"]),
-               "muertos": muertos}
+               "muertos": muertos, "pierden_proximo": mng}
     return jugadores, {pid: dict(c) for pid, c in detalle.items()}, resumen
 
 

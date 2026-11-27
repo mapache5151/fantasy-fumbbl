@@ -61,9 +61,21 @@ function iconoJugador(j, tam = 30) {
 }
 window.iconoJugador = iconoJugador;
 
-function chipEstado(j) {
-  return j && j.estado && j.estado !== "activo" ? ` <span class="chip ${j.estado}">${esc(j.estado)}</span>` : "";
+// primera jornada sin terminar
+function jornadaEnJuego() {
+  const js = (D.clas && D.clas.jornadas) || [];
+  const j = js.find((x) => !x.cerrada);
+  return j ? j.n : null;
 }
+window.jornadaEnJuego = jornadaEnJuego;
+
+function chipEstado(j) {
+  if (j && j.estado && j.estado !== "activo") return ` <span class="chip ${j.estado}">${esc(j.estado)}</span>`;
+  const n = jornadaEnJuego();
+  if (j && j.pierde_jornada && n !== null && j.pierde_jornada >= n) return ` <span class="chip lesionado">lesionado: se pierde la J${j.pierde_jornada}</span>`;
+  return "";
+}
+window.chipEstado = chipEstado;
 
 function vistaClasificacion() {
   const ms = D.clas.managers || [];

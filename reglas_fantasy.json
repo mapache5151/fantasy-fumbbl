@@ -152,7 +152,6 @@
       "cero",
       "los_del_ultimo"
     ],
-    "nuevo_proteccion_dias": 14,
     "expulsado_jugadores": "quedan libres y entran en la subasta",
     "expulsado_dinero": "desaparece",
     "expulsado_clasificacion": "desaparece",
@@ -167,7 +166,8 @@
       "nick": "Al registrarse cada manager elige un nick, con el aviso: 'Tu nick debe coincidir con tu nick de FUMBBL'. Un nick por cuenta, el mismo en todas las ligas, y no puede repetirse. Solo el superadmin puede cambiar el nick de alguien (queda en el historial publico). Si dice que participa en la liga, la web avisa al admin si el nick no coincide con el entrenador del equipo que ha elegido."
     },
     "reparto_al_entrar": "El reparto de 11 jugadores se hace en el momento en que el admin aprueba la solicitud.",
-    "presupuesto_al_entrar": "Si aun no hay ningun manager en la liga: presupuesto_inicial (1000k). Si ya hay managers: el del manager con menor (saldo + valor de su plantilla) en ese momento."
+    "presupuesto_al_entrar": "Si aun no hay ningun manager en la liga: presupuesto_inicial (1000k). Si ya hay managers: el del manager con menor (saldo + valor de su plantilla) en ese momento.",
+    "_proteccion": "Los jugadores del reparto (al entrar en la liga, empezada o no) no llegan protegidos."
   },
   "clausulas": {
     "activadas": true,
