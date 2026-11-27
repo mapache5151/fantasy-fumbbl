@@ -25,7 +25,7 @@ async function cargar(forzar) {
 
 function filaJugador(pid, extra = "") {
   const j = J()[pid] || { nombre: pid };
-  return `${window.iconoJugador ? window.iconoJugador(j, 36) : ""}<b>${esc(j.nombre)}</b> <span class="sub">${esc(j.posicion || "")} · ${esc(j.equipo_nombre || "")}</span>${window.statsJugador ? window.statsJugador(j, pid) : ""}
+  return `${window.iconoJugador ? window.iconoJugador(j, 36) : ""}<b>${esc(j.nombre)}</b> <span class="sub">${esc(j.posicion || "")} · ${esc(j.equipo_nombre || "")}${j.entrenador ? ` · entrenador <b>${esc(j.entrenador)}</b>` : ""}</span>${window.statsJugador ? window.statsJugador(j, pid) : ""}
     <div class="sub">Precio ${k(precio(pid))} · ${Math.round(ptsJ(pid) * 10) / 10} puntos${extra}</div>`;
 }
 
@@ -50,31 +50,54 @@ function proteccionTxt(p) {
 }
 
 // ---------------- Mi equipo ----------------
+const jornadasLiga = () => ((window.D.clas && window.D.clas.jornadas) || []).map((j) => ({ ...j, cerrada: j.cerrada || !!((C.liga && C.liga.cierres) || {})[j.n] }));
+
+// convocatoria vigente para una jornada: la suya, o la de la jornada anterior mas cercana
+function convocatoria(pl, n) {
+  const conv = pl.convocatorias || {};
+  const previas = Object.keys(conv).map(Number).filter((x) => x <= n).sort((a, b) => b - a);
+  return new Set(previas.length ? conv[previas[0]] : pl.convocados || []);
+}
+
 function vistaMiEquipo() {
   if (!M.datos) { cargar(); return `<p class="sub">Cargando…</p>`; }
   const yo = M.datos.yo;
   if (!yo) return `<div class="aviso">No estás dentro de esta liga.</div>`;
-  const conv = new Set(yo.plantilla.convocados || []);
+  const js = jornadasLiga();
+  if (!M.jornada) M.jornada = M.datos.jornada_actual || (js.length ? js[js.length - 1].n : 1);
+  const jor = js.find((j) => j.n === M.jornada) || { n: M.jornada, cerrada: false };
+  const conv = convocatoria(yo.plantilla, jor.n);
   const jug = (yo.plantilla.jugadores || []).slice().sort((a, b) => precio(b) - precio(a));
-  const jornada = M.datos.jornada_actual;
   const jugado = new Set();
-  for (const p of Object.values(window.D.partidos || {})) if (Number(p.ronda) === jornada) for (const pid of Object.keys(p.detalle || {})) jugado.add(pid);
+  for (const p of Object.values(window.D.partidos || {})) if (Number(p.ronda) === jor.n) for (const pid of Object.keys(p.detalle || {})) jugado.add(pid);
+  const yoClas = ((window.D.clas && window.D.clas.managers) || []).find((x) => x.nombre === yo.nick) || {};
+  const ptsJor = (yoClas.por_jornada || {})[jor.n];
+  const puntuaron = new Set((yoClas.puntuaron || {})[jor.n] || []);
+  const pj = (pid) => (((window.D.pts || {})[pid] || {})[jor.n]);
   const ofertas = yo.ofertas || [];
   return `<div class="caja"><h3>${esc(yo.nick)}</h3>
     <p>Dinero disponible: <b>${k(yo.disponible)}</b>${yo.comprometido ? ` <span class="sub">(${k(yo.comprometido)} comprometidos en pujas que vas ganando)</span>` : ""}
     ${yo.disponible < 0 ? `<div class="aviso rojo">Estás en negativo: no puedes fichar ni pujar, puntúas a la mitad en la clasificación y no cobras primas hasta que vuelvas a positivo.</div>` : ""}</p>
-    <p class="sub">Marca tus convocados (como mucho 11). Solo puntúan si están convocados a la hora de su partido. Si tienes menos de 11 convocados disponibles, se completa solo con tus suplentes de más valor.
-    ${jornada ? `No puedes convocar a quien ya ha jugado en la jornada ${jornada}.` : ""}</p>
-    <div class="fila"><button class="btn" id="guardarConv">Guardar convocados</button> <span class="sub" id="cuentaConv">${conv.size}/11</span></div></div>
+    <div class="fila"><span>Convocatoria de la</span><select id="selJornadaConv">${js.map((j) => `<option value="${j.n}" ${j.n === jor.n ? "selected" : ""}>jornada ${j.n}${j.cerrada ? " (terminada)" : j.n === M.datos.jornada_actual ? " (en juego)" : ""}</option>`).join("")}</select>
+      ${jor.cerrada ? `<span class="chip cerrada">terminada · ${ptsJor === null || ptsJor === undefined ? "no participabas" : num(ptsJor) + " puntos"}</span>`
+        : `<button class="btn" id="guardarConv">Guardar convocados</button> <span class="sub" id="cuentaConv">${[...conv].filter((p) => jug.includes(p)).length}/11</span>`}</div>
+    <p class="sub">${jor.cerrada ? "Jornada terminada: los convocados están bloqueados. Se muestran los puntos de cada jugador en esa jornada."
+      : `Marca como mucho 11 convocados para la jornada ${jor.n}. Si no haces convocatoria para una jornada, se usa la de la jornada anterior. Los jugadores que ya han jugado su partido de esta jornada no se pueden cambiar. Si te faltan convocados (vendido, robado o muerto), se completa solo con tu suplente de más valor.`}</p></div>
     <div class="tarjetas">${jug.map((pid) => {
       const p = M.datos.propiedad[pid] || {};
-      const bloqueado = !conv.has(pid) && jugado.has(pid);
-      return `<div class="tarjeta"><label class="fila" style="margin:0"><input type="checkbox" data-conv="${esc(pid)}" ${conv.has(pid) ? "checked" : ""} ${bloqueado ? "disabled" : ""}>
-        <span>${conv.has(pid) ? "Convocado" : "Suplente"}${bloqueado ? " · ya jugó esta jornada" : ""}</span></label>
+      const esConv = conv.has(pid);
+      const bloqueado = jor.cerrada || jugado.has(pid);
+      const puntos = pj(pid);
+      return `<div class="tarjeta" style="border-left:5px solid ${esConv ? "var(--verde)" : "var(--rojo)"}">
+        <label class="fila" style="margin:0"><input type="checkbox" data-conv="${esc(pid)}" ${esConv ? "checked" : ""} ${bloqueado ? "disabled" : ""}>
+        <span style="color:${esConv ? "var(--verde)" : "var(--rojo)"};font-weight:700">${esConv ? "Convocado" : "No convocado"}</span>
+        ${jor.cerrada || jugado.has(pid) ? `<span class="sub">${puntos === undefined ? "no jugó" : `${num(puntos)} pts`}${jor.cerrada && puntuaron.has(pid) ? " · contó" : ""}</span>` : ""}</label>
         ${filaJugador(pid, ` · cláusula ${k(p.clausula)}${proteccionTxt(p)}`)}
         <div class="fila">${(p.protegido_hasta > ahora() || p.revancha_hasta > ahora()) ? "" : `<button class="btn sec" data-vender="${esc(pid)}">Venta rápida ${k(Math.round(precio(pid) * 0.8 * 10) / 10)}</button>`}
         <input class="corto" type="number" min="1" placeholder="k" data-blinda-k="${esc(pid)}"><button class="btn sec" data-blindar="${esc(pid)}">Blindar</button></div></div>`;
     }).join("") || `<p class="sub">No tienes jugadores.</p>`}</div>
+    ${(yo.cementerio || []).length ? `<div class="caja" style="margin-top:14px"><h3>⚰ Cementerio</h3>
+      ${yo.cementerio.map((c) => `<div class="fila" style="opacity:.75">${mini(c.pid)}<span class="sub">murió jugando para ti · ${Math.round(ptsJ(c.pid) * 10) / 10} puntos en total · ${fecha(c.fecha)}</span></div>`).join("")}</div>` : ""}
     <div class="caja" style="margin-top:14px"><h3>Ofertas</h3>${ofertas.length ? ofertas.map((o) => {
       const mia = o.de === C.user.uid;
       const yoDoy = mia ? o.doy : o.pido, yoRecibo = mia ? o.pido : o.doy;
@@ -175,16 +198,19 @@ async function hacer(ruta, cuerpo, ok) {
 
 window.trasPintarMercado = () => {
   // Mi equipo
+  const sj = $("#selJornadaConv"); if (sj) sj.onchange = () => { M.jornada = Number(sj.value); window.pintar(); };
+  document.querySelectorAll("[data-conv]").forEach((c) => (c.onchange = () => {
+    const t = c.closest(".tarjeta"), s = t.querySelector("label span");
+    t.style.borderLeftColor = c.checked ? "var(--verde)" : "var(--rojo)";
+    s.textContent = c.checked ? "Convocado" : "No convocado"; s.style.color = c.checked ? "var(--verde)" : "var(--rojo)";
+    const cc = $("#cuentaConv"); if (cc) cc.textContent = document.querySelectorAll("[data-conv]:checked").length + "/11";
+  }));
   const g = $("#guardarConv");
-  if (g) {
-    const actualiza = () => { $("#cuentaConv").textContent = document.querySelectorAll("[data-conv]:checked").length + "/11"; };
-    document.querySelectorAll("[data-conv]").forEach((c) => (c.onchange = actualiza));
-    g.onclick = () => {
-      const conv = [...document.querySelectorAll("[data-conv]:checked")].map((c) => c.dataset.conv);
-      if (conv.length > 11) return aviso("Como mucho 11 convocados");
-      hacer("convocar", { convocados: conv }, () => "Convocados guardados");
-    };
-  }
+  if (g) g.onclick = () => {
+    const conv = [...document.querySelectorAll("[data-conv]:checked")].map((c) => c.dataset.conv);
+    if (conv.length > 11) return aviso("Como mucho 11 convocados");
+    hacer("convocar", { jornada: M.jornada, convocados: conv }, (r) => `Convocados de la jornada ${r.jornada} guardados`);
+  };
   document.querySelectorAll("[data-vender]").forEach((b) => (b.onclick = () => {
     const pid = b.dataset.vender;
     if (confirm(`¿Vender a ${nombreJ(pid)} por el 80% de su precio? Quedará libre y saldrá en alguna subasta.`)) hacer("vender", { pid }, (r) => `Vendido por ${k(r.cobro)}`);

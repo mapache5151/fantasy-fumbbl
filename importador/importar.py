@@ -83,7 +83,7 @@ def importar_partidos(R, partidos, jugadores):
                 elif fecha >= jugadores[pid].get("datos_de", ""):
                     # el partido mas reciente manda: atributos, habilidades, subidas y coste actuales
                     for k in ("ma", "st", "ag", "pa", "av", "habilidades", "lesiones", "subidas", "coste", "posicion", "nombre",
-                              "icono", "icono_fila", "icono_filas"):
+                              "icono", "icono_fila", "icono_filas", "entrenador", "equipo_nombre"):
                         if k in v:
                             jugadores[pid][k] = v[k]
                     jugadores[pid]["datos_de"] = fecha
@@ -156,9 +156,9 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
             historia[mv["pid"]].append((mv.get("fecha") or "", mv.get("a")))
         uid_a_nick = {v["uid"]: n for n, v in managers.items()}
         titulares = int(((web.get("ajustes") or {}).get("plantilla") or {}).get("titulares") or 11)
-        alins = defaultdict(list)   # uid -> [(fecha, convocados)]
-        for a in sorted(web.get("alineaciones", []), key=lambda x: x.get("fecha") or ""):
-            alins[a["uid"]].append((a.get("fecha") or "", a.get("convocados") or []))
+        alins = defaultdict(list)   # uid -> [(jornada o 0, fecha, convocados)]
+        for a in web.get("alineaciones", []):
+            alins[a["uid"]].append((int(a.get("jornada") or 0), a.get("fecha") or "", a.get("convocados") or []))
         candidatos = defaultdict(set)   # uid -> jugadores que ha tenido alguna vez
         for pid, h in historia.items():
             for _, a in h:
@@ -181,24 +181,26 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
 
         cache_xi = {}
 
-        def once(uid, fecha):
-            """Los que puntuan para el manager a esa hora: sus convocados que siguen siendo suyos y vivos,
-            y si son menos de 11, se completa con sus suplentes de mas valor."""
+        def once(uid, fecha, ronda):
+            """Los que puntuan para el manager en un partido de esa jornada: su convocatoria para la jornada
+            (la ultima guardada antes del partido; si no hizo una, la de la jornada anterior mas cercana),
+            quitando los que ya no son suyos o han muerto, y completando hasta 11 con sus suplentes de mas valor."""
             f = _utc(fecha)
-            if (uid, f) in cache_xi:
-                return cache_xi[(uid, f)]
-            conv = []
-            for cuando, c in alins.get(uid, []):
-                if cuando <= f:
-                    conv = c
+            r = int(ronda or 0)
+            if (uid, f, r) in cache_xi:
+                return cache_xi[(uid, f, r)]
+            conv, mejor = [], None
+            for jor, cuando, c in alins.get(uid, []):
+                if jor <= r and cuando <= f and (mejor is None or (jor, cuando) > mejor):
+                    mejor, conv = (jor, cuando), c
             valido = lambda p: dueno_uid(p, f) == uid and not (p in muerte and muerte[p] < f)
             xi = [p for p in conv if valido(p)][:titulares]
             if len(xi) < titulares:
                 banca = sorted((p for p in candidatos[uid] if p not in xi and valido(p)),
                                key=lambda p: -(jugadores.get(p, {}).get("coste") or 0))
                 xi += banca[:titulares - len(xi)]
-            cache_xi[(uid, f)] = set(xi)
-            return cache_xi[(uid, f)]
+            cache_xi[(uid, f, r)] = set(xi)
+            return cache_xi[(uid, f, r)]
     else:
         once = None
         plantillas = F.cargar_json(os.path.join(F.DATOS, "plantillas.json"), {"managers": {}})
@@ -217,6 +219,7 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
     # puntos de cada jugador por jornada (y, en la fase 2, para el manager que lo tenia ese dia)
     pj = defaultdict(lambda: defaultdict(float))
     pm = defaultdict(lambda: defaultdict(float))   # manager -> jornada -> puntos
+    puntuaron = defaultdict(lambda: defaultdict(list))   # manager -> jornada -> jugadores que contaron
     for p in partidos.values():
         cierre = cierres.get(str(p["ronda"]))
         if cierre and str(p.get("fecha") or "") > cierre:
@@ -226,8 +229,9 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
             pj[pid][str(p["ronda"])] += v
             if dueno:
                 n = dueno(pid, p.get("fecha") or "")
-                if n and pid in once(managers[n]["uid"], p.get("fecha") or ""):
+                if n and pid in once(managers[n]["uid"], p.get("fecha") or "", p.get("ronda")):
                     pm[n][str(p["ronda"])] += v
+                    puntuaron[n][str(p["ronda"])].append(pid)
     puntos_jugadores = {pid: {r: round(v, 2) for r, v in d.items()} for pid, d in pj.items()}
 
     jornadas = []
@@ -283,6 +287,7 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
         t["valor_plantilla"] = round(sum(jugadores[pid]["coste"] for pid in managers[n]["jugadores"]
                                          if jugadores.get(pid, {}).get("estado") == "activo") / 1000)
         t["jugadores"] = managers[n]["jugadores"]
+        t["puntuaron"] = {r: sorted(set(v)) for r, v in puntuaron[n].items() if int(r) >= t["jornada_alta"]}
     orden = sorted(tabla.values(), key=lambda t: -t["total"])
     for i, t in enumerate(orden, 1):
         t["puesto"] = i

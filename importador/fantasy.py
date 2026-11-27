@@ -201,7 +201,7 @@ def leer_partido(rep, R):
             equipo_de[pid] = eq["teamId"]
             pp = pos.get(j.get("positionId"), {})
             extra = len(set(j.get("skillArray") or []) - set(pp.get("skillArray") or []))
-            jugadores[pid] = {"nombre": j.get("playerName"), "equipo": eq["teamId"], "equipo_nombre": eq.get("teamName"),
+            jugadores[pid] = {"nombre": j.get("playerName"), "equipo": eq["teamId"], "equipo_nombre": eq.get("teamName"), "entrenador": eq.get("coach"),
                               "raza": eq.get("race"), "posicion": pp.get("positionName"), "tipo": j.get("playerType"),
                               "coste": (pp.get("cost") or 0) + extra * COSTE_SUBIDA, "subidas": extra,
                               "ma": j.get("movement"), "st": j.get("strength"), "ag": j.get("agility"),
