@@ -11,7 +11,7 @@ const ORDEN = {
   nombre: ["Jugador", (x) => (x.j.nombre || "").toLowerCase(), false],
   equipo: ["Equipo", (x) => (x.j.equipo_nombre || "").toLowerCase(), false],
   tot: ["Puntos", (x) => x.tot, true],
-  media: ["Media", (x) => (x.pj ? x.tot / x.pj : -1e9), true],
+  media: ["Media", (x) => (x.media === null ? -1e9 : x.media), true],
   precio: ["Precio", (x) => x.j.coste || 0, true],
   dueno: ["Dueño", (x) => x.dueno ? x.dueno.toLowerCase() : "\uffff", false],
 };
@@ -30,10 +30,21 @@ function duenos() {
 }
 
 // atributos y habilidades de un jugador (MA ST AG PA AV + habilidades)
-function statsJugador(j) {
+// media por partido: puntos totales entre las jornadas cerradas mas las jornadas en que ha jugado (aunque no esten cerradas)
+function mediaJugador(pid) {
+  const p = (D.pts && D.pts[pid]) || {};
+  const rondas = new Set(Object.keys(p));
+  for (const j of (D.clas && D.clas.jornadas) || []) if (j.cerrada) rondas.add(String(j.n));
+  const tot = Object.values(p).reduce((a, b) => a + b, 0);
+  return rondas.size ? tot / rondas.size : null;
+}
+window.mediaJugador = mediaJugador;
+
+function statsJugador(j, pid) {
   if (!j || j.ma === undefined) return "";
+  const med = pid ? mediaJugador(pid) : null;
   const t = (v, mas) => (v === null || v === undefined || v === 0 ? "-" : v + (mas ? "+" : ""));
-  return `<div class="stats"><b>MA</b> ${t(j.ma)} <b>ST</b> ${t(j.st)} <b>AG</b> ${t(j.ag, 1)} <b>PA</b> ${t(j.pa, 1)} <b>AV</b> ${t(j.av, 1)}${(j.habilidades || []).length ? " · " + esc(j.habilidades.join(", ")) : ""}</div>`;
+  return `<div class="stats">${med !== null ? `<b>Media ${num(med)}</b> · ` : ""}<b>MA</b> ${t(j.ma)} <b>ST</b> ${t(j.st)} <b>AG</b> ${t(j.ag, 1)} <b>PA</b> ${t(j.pa, 1)} <b>AV</b> ${t(j.av, 1)}${(j.habilidades || []).length ? " · " + esc(j.habilidades.join(", ")) : ""}</div>`;
 }
 window.statsJugador = statsJugador;
 
@@ -99,7 +110,7 @@ function vistaPlantillas() {
     <span class="sub">${t.puesto}º · ${num(t.total)} puntos · saldo ${k(t.saldo)} · plantilla ${k(t.valor_plantilla)}</span></div>
     <div class="scroll"><table class="tabla"><thead><tr><th>Jugador</th><th class="ocultar-movil">Equipo</th><th class="num ocultar-movil">Precio</th>
     ${js.map((r) => `<th class="num">J${r}</th>`).join("")}<th class="num">Total</th></tr></thead><tbody>
-    ${filas.map((f) => `<tr><td>${iconoJugador(f.j)}<b>${esc(f.j.nombre)}</b>${chipEstado(f.j)}<div class="sub">${esc(f.j.posicion || "")}</div>${statsJugador(f.j)}</td>
+    ${filas.map((f) => `<tr><td>${iconoJugador(f.j)}<b>${esc(f.j.nombre)}</b>${chipEstado(f.j)}<div class="sub">${esc(f.j.posicion || "")}</div>${statsJugador(f.j, f.pid)}</td>
       <td class="ocultar-movil">${esc(f.j.equipo_nombre || "")}<div class="sub">${esc(f.j.division || "")}</div></td>
       <td class="num ocultar-movil">${k((f.j.coste || 0) / 1000)}</td>
       ${js.map((r) => `<td class="num ${(f.p[r] || 0) < 0 ? "neg" : ""}">${f.p[r] === undefined ? "–" : num(f.p[r])}</td>`).join("")}
@@ -115,7 +126,7 @@ function vistaJugadores() {
   const lista = Object.entries(D.jug)
     .filter(([pid, j]) => (!estado.division || j.division === estado.division) &&
       (!q || (j.nombre || "").toLowerCase().includes(q) || (j.equipo_nombre || "").toLowerCase().includes(q)))
-    .map(([pid, j]) => { const p = D.pts[pid] || {}; const vs = Object.values(p); return { pid, j, tot: vs.reduce((a, b) => a + b, 0), pj: vs.length, dueno: due[pid] || "" }; })
+    .map(([pid, j]) => { const p = D.pts[pid] || {}; const vs = Object.values(p); return { pid, j, tot: vs.reduce((a, b) => a + b, 0), media: mediaJugador(pid), dueno: due[pid] || "" }; })
     .sort((a, b) => { const va = valor(a), vb = valor(b); return va < vb ? -signo : va > vb ? signo : b.tot - a.tot; })
     .slice(0, 100);
   const th = (clave, clase = "") => {
@@ -127,9 +138,9 @@ function vistaJugadores() {
     <select id="selOrden">${Object.entries(ORDEN).map(([c, o]) => `<option value="${c}" ${c === estado.orden ? "selected" : ""}>Ordenar: ${o[0]}</option>`).join("")}</select></div>
     <div class="scroll"><table class="tabla"><thead><tr>${th("nombre")}${th("equipo", "ocultar-movil")}${th("tot", "num")}
     ${th("media", "num ocultar-movil")}${th("precio", "num ocultar-movil")}${th("dueno")}</tr></thead><tbody>
-    ${lista.map((x) => `<tr><td>${iconoJugador(x.j)}<b>${esc(x.j.nombre)}</b>${chipEstado(x.j)}<div class="sub">${esc(x.j.posicion || "")} · ${esc(x.j.raza || "")}</div>${statsJugador(x.j)}</td>
+    ${lista.map((x) => `<tr><td>${iconoJugador(x.j)}<b>${esc(x.j.nombre)}</b>${chipEstado(x.j)}<div class="sub">${esc(x.j.posicion || "")} · ${esc(x.j.raza || "")}</div>${statsJugador(x.j, x.pid)}</td>
       <td class="ocultar-movil">${esc(x.j.equipo_nombre || "")}<div class="sub">${esc(x.j.division || "")}</div></td>
-      <td class="num"><b>${num(x.tot)}</b></td><td class="num ocultar-movil">${x.pj ? num(x.tot / x.pj) : "–"}</td>
+      <td class="num"><b>${num(x.tot)}</b></td><td class="num ocultar-movil">${x.media === null ? "–" : num(x.media)}</td>
       <td class="num ocultar-movil">${k((x.j.coste || 0) / 1000)}</td><td>${x.dueno ? esc(x.dueno) : (x.j.tipo === "Regular" || x.j.tipo === "Big Guy" ? '<span class="sub">libre</span>' : '<span class="sub">no fichable</span>')}</td></tr>`).join("")}
     </tbody></table></div><p class="sub">Se muestran los 100 primeros con el filtro y el orden actuales. Pulsa en el título de una columna para ordenar; otra vez para invertir.</p>`;
 }
