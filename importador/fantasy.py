@@ -87,6 +87,34 @@ def _reportes(rep):
             yield r
 
 
+# Star Players que se contratan en pareja: FUMBBL pone todo el coste en uno y 0 en el otro.
+PAREJAS_STAR = [("Lucien Swift", "Valen Swift"), ("Grak", "Crumbleberry"), ("Dribl", "Drull")]
+
+
+def _repartir_coste_parejas(jugadores):
+    """Cada miembro de una pareja de Star Players vale la mitad del coste de la pareja."""
+    por_equipo = {}
+    for pid, j in jugadores.items():
+        if j.get("tipo") == "Star":
+            por_equipo.setdefault(j["equipo"], []).append(pid)
+    for stars in por_equipo.values():
+        gratis = [p for p in stars if not jugadores[p].get("coste")]
+        for p in gratis:
+            nombre = str(jugadores[p].get("nombre") or "")
+            pareja = None
+            for a, b in PAREJAS_STAR:
+                otro = b if a.lower() in nombre.lower() else a if b.lower() in nombre.lower() else None
+                if otro:
+                    pareja = next((q for q in stars if otro.lower() in str(jugadores[q].get("nombre") or "").lower()), None)
+                    break
+            if pareja is None:   # pareja desconocida: la Star mas cara del mismo equipo
+                caras = [q for q in stars if jugadores[q].get("coste")]
+                pareja = max(caras, key=lambda q: jugadores[q]["coste"]) if caras else None
+            if pareja and jugadores[pareja].get("coste"):
+                mitad = jugadores[pareja]["coste"] / 2
+                jugadores[p]["coste"] = jugadores[pareja]["coste"] = mitad
+
+
 def _turnovers(rep, equipo_de, id_local):
     """Lista de jugadores que provocaron un turnover propio (uno por turno perdido).
     FUMBBL no marca los turnovers: se deduce del ultimo fallo del equipo que mueve antes de que acabe el turno.
@@ -127,8 +155,7 @@ def _turnovers(rep, equipo_de, id_local):
             elif rid == "injury" and r.get("skipInjuryParts") != "EVERYTHING_BUT_CAS":
                 d = r.get("defenderId")
                 if mueve(d) and r.get("injuryType") in ("block", "dropDodge", "dropGfi", "dropLeap", "dropJump"):
-                    if r.get("injuryType") != "block" or not r.get("attackerId") or r.get("attackerId") == d or not mueve(r.get("attackerId")):
-                        cand = d
+                    cand = d
             elif rid == "referee" and r.get("foulingPlayerBanned"):
                 baneo = True
             elif rid == "turnEnd":
@@ -163,6 +190,7 @@ def leer_partido(rep, R):
             jugadores[pid] = {"nombre": j.get("playerName"), "equipo": eq["teamId"], "equipo_nombre": eq.get("teamName"),
                               "raza": eq.get("race"), "posicion": pp.get("positionName"), "tipo": j.get("playerType"),
                               "coste": (pp.get("cost") or 0) + extra * COSTE_SUBIDA, "subidas": extra}
+    _repartir_coste_parejas(jugadores)
     detalle = {}
 
     def suma(pid, clave, n=1):
@@ -198,10 +226,15 @@ def leer_partido(rep, R):
     ultimo_faltero = None
     ultimo_actor = None          # jugador que esta haciendo la accion (para empujones al publico y bombas)
     tipo_forzado = {}            # defensor -> tipo real (p. ej. vomito que FUMBBL anota como "block")
+    ultimo_placado = None        # objetivo del ultimo placaje (para "atacante derribado")
     for r in _reportes(rep):
         rid = r.get("reportId")
+        if rid == "block":
+            ultimo_placado = r.get("defenderId")
         if rid == "playerAction":
             ultimo_actor = r.get("actingPlayerId") or ultimo_actor
+            tipo_forzado.clear()
+            ultimo_placado = None
             if str(r.get("playerAction", "")).lower().startswith("foul"):
                 ultimo_faltero = r.get("actingPlayerId")
         elif rid in ("projectileVomit", "stab", "chainsaw", "ballAndChain") and r.get("defenderId"):
@@ -214,6 +247,9 @@ def leer_partido(rep, R):
             atk = r.get("attackerId")
             if not atk and tipo in ("crowdpush", "bomb") and ultimo_actor != d:
                 atk = ultimo_actor   # quien empujo al publico o lanzo la bomba
+            if tipo == "block" and atk and equipo_de.get(atk) == equipo_de.get(d):
+                # atacante derribado: FUMBBL anota a uno del propio equipo; la baja es del jugador placado
+                atk = ultimo_placado if equipo_de.get(ultimo_placado) not in (None, equipo_de.get(d)) else None
             h = {"def": d, "atk": atk, "tipo": tipo, "estado": r.get("injury"), "si": r.get("seriousInjury"),
                  "regenerado": False}
             heridas.append(h)
