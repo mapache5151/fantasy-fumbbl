@@ -33,6 +33,19 @@
   .pos { color:var(--oro); font-weight:700; }
   .neg { color:var(--rojo); }
   .scroll { overflow-x:auto; }
+  .cuenta { margin-left:auto; display:flex; gap:8px; align-items:center; }
+  .btn { background:var(--oro); color:#1b1306; border:0; border-radius:6px; padding:7px 12px; font-weight:700; cursor:pointer; font-size:14px; }
+  .btn.sec { background:transparent; color:var(--texto); border:1px solid var(--linea); }
+  .btn.peligro { background:var(--rojo); color:#fff; }
+  .btn:disabled { opacity:.5; cursor:default; }
+  .caja { background:var(--panel); border:1px solid var(--linea); border-radius:8px; padding:14px 16px; margin-bottom:14px; }
+  .caja h3 { margin:0 0 10px; color:var(--oro); font-size:16px; }
+  .fila { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0; }
+  input, select { background:#0f1622; color:var(--texto); border:1px solid var(--linea); border-radius:6px; padding:7px 9px; font-size:14px; }
+  .aviso.rojo { border-color:var(--rojo); }
+  .modal { position:fixed; inset:0; background:rgba(0,0,0,.6); display:flex; align-items:center; justify-content:center; z-index:10; padding:16px; }
+  .modal .caja { max-width:420px; width:100%; }
+  .mensaje { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:var(--panel); border:1px solid var(--oro); padding:10px 16px; border-radius:8px; z-index:20; }
   footer { text-align:center; color:var(--suave); font-size:12px; padding:20px; }
   @media (max-width:640px) { .ocultar-movil { display:none; } .tabla th, .tabla td { padding:8px 6px; } }
 </style>
@@ -42,6 +55,7 @@
   <h1>FUMBBL FANTASY</h1>
   <span class="liga" id="liga"></span>
   <span class="act" id="act"></span>
+  <span id="cuenta" class="cuenta"></span>
 </header>
 <nav id="pestanas">
   <button data-v="clasificacion" class="activo">Clasificación</button>
@@ -52,5 +66,6 @@
 <main id="vista"><p class="sub">Cargando…</p></main>
 <footer>Proyecto de fans, no oficial. No está afiliado a Games Workshop ni a FUMBBL. Datos de fumbbl.com.</footer>
 <script src="app.js"></script>
+<script type="module" src="cuenta.js"></script>
 </body>
 </html>

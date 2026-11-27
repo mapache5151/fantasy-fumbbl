@@ -83,10 +83,9 @@
     "jugadores_reparto_inicial": 11,
     "reparto": "aleatorio puro, sin superar el presupuesto",
     "titulares": 11,
-    "maximo_plantilla": 16,
+    "maximo_plantilla": null,
     "minimo_plantilla": 0,
     "maximo_mismo_equipo": 3,
-    "permitir_jugadores_de_tu_equipo": false,
     "no_fichables": [
       "journeyman",
       "mercenario",
@@ -99,7 +98,10 @@
     "_opciones_sustitucion_criterio": [
       "valor",
       "puntos_media"
-    ]
+    ],
+    "maximo_de_tu_propio_equipo": 0,
+    "_maximo_de_tu_propio_equipo": "Cuantos jugadores de tu propio equipo de FUMBBL puedes tener (0 = ninguno). Lo decide el admin. Solo aplica a quien dijo que participa en la liga.",
+    "_limites": "Sin limite de jugadores en plantilla (null = sin limite). Los 11 convocados siguen siendo los que puntuan; si tienes menos de 11, los huecos puntuan 0."
   },
   "ingresos": {
     "_nota": "Lo que cobra cada manager al cerrarse cada jornada (en k)",
@@ -138,11 +140,12 @@
       "_explicacion": "Solo puede ocurrir al anular un traspaso. Mientras el saldo sea negativo: no se puede comprar ni pujar, y los partidos que se jueguen puntuan al porcentaje indicado SOLO para la clasificacion. El dinero no se reduce: ingresos por punto con los puntos completos y fijo por jornada entero. Se mira el saldo en el momento del partido.",
       "porcentaje_puntos": 50,
       "puede_comprar_y_pujar": false
-    }
+    },
+    "venta_rapida_toda_la_temporada": true,
+    "_venta_rapida": "Venta rapida al porcentaje indicado durante toda la temporada. No se puede vender rapido un jugador protegido (proteccion tras cambiar de manos / sin revancha)."
   },
   "managers": {
     "_nota": "Altas y bajas a mitad de temporada. Todo modificable por el admin.",
-    "nuevo_presupuesto": "el del manager con menor (saldo + valor de su plantilla) en ese momento",
     "nuevo_reparto": "11 jugadores al azar entre los libres, mismas reglas que el reparto inicial",
     "nuevo_puntos_iniciales": "cero",
     "_opciones_puntos_iniciales": [
@@ -157,7 +160,14 @@
       "desaparece",
       "retirado_con_sus_puntos"
     ],
-    "readmision": "solo si el admin lo permite, entra como manager nuevo"
+    "readmision": "solo si el admin lo permite, entra como manager nuevo",
+    "registro": {
+      "_explicacion": "Al pedir unirse al fantasy se pregunta: si participa en la liga de FUMBBL (si/no) y, si participa, cual es su equipo. El admin aprueba o rechaza cada solicitud.",
+      "aprobacion_admin": true,
+      "nick": "Al registrarse cada manager elige un nick, con el aviso: 'Tu nick debe coincidir con tu nick de FUMBBL'. Un nick por cuenta, el mismo en todas las ligas, y no puede repetirse. Solo el superadmin puede cambiar el nick de alguien (queda en el historial publico). Si dice que participa en la liga, la web avisa al admin si el nick no coincide con el entrenador del equipo que ha elegido."
+    },
+    "reparto_al_entrar": "El reparto de 11 jugadores se hace en el momento en que el admin aprueba la solicitud.",
+    "presupuesto_al_entrar": "Si aun no hay ningun manager en la liga: presupuesto_inicial (1000k). Si ya hay managers: el del manager con menor (saldo + valor de su plantilla) en ese momento."
   },
   "clausulas": {
     "activadas": true,
@@ -188,5 +198,16 @@
     ],
     "jornada": "la ronda N de todas las divisiones es la jornada N",
     "rondas": 13
+  },
+  "administracion": {
+    "_explicacion": "Se programa en el paso 1 de la fase 2 (login y panel de admin).",
+    "superadmin": "mapache515: aprueba o rechaza cada fantasy nuevo, puede quitar o cambiar al admin de cualquier liga y puede hacer cualquier accion de admin en cualquier liga.",
+    "admin_de_liga": "quien pide el fantasy con el codigo de su liga de FUMBBL, tras la aprobacion del superadmin. Aprueba/rechaza/expulsa managers, cambia los ajustes de la liga, cierra y reabre jornadas, nombra y quita co-admins y puede ceder el puesto de admin.",
+    "co_admins": "managers de la liga nombrados por el admin; pueden hacer las mismas acciones que el admin salvo nombrar co-admins o ceder el puesto.",
+    "historial_publico": "todas las acciones de admin, co-admin y superadmin quedan en un historial visible para todos los managers de la liga (quien, cuando y que cambio)."
+  },
+  "chat": {
+    "activado": true,
+    "_explicacion": "Chat de liga para todos los managers aprobados. El admin y co-admins pueden borrar mensajes (queda en el historial)."
   }
 }

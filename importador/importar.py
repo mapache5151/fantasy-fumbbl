@@ -104,25 +104,84 @@ def marcar_despedidos(jugadores):
     log(f"Equipos revisados: {len(equipos)}, despedidos nuevos: {despedidos}")
 
 
-def clasificacion(R, partidos, jugadores, calendario):
-    plantillas = F.cargar_json(os.path.join(F.DATOS, "plantillas.json"), {"managers": {}})
-    activos = {m["nombre"] for m in (F.cargar_json(os.path.join(F.RAIZ, "config", "managers.json"), []) or [])}
-    managers = {n: v for n, v in plantillas.get("managers", {}).items() if n in activos}
+WEB = "https://fantasy-fumbbl.pages.dev"
+
+
+def datos_de_la_web(liga="fumbowl"):
+    """Managers, plantillas, traspasos, cierres y ajustes guardados en la base de datos (fase 2).
+    Devuelve None si la liga aun no esta creada en la web."""
+    try:
+        d = F.get(f"{WEB}/api/exportar?l={liga}")
+    except Exception:  # noqa: BLE001
+        d = None
+    return d if isinstance(d, dict) and "miembros" in d else None
+
+
+def _utc(fecha_madrid):
+    """'2026-10-27T22:24' (hora de Madrid, como FUMBBL) -> '2026-10-27T21:24:00Z' para comparar con los traspasos."""
+    from zoneinfo import ZoneInfo
+    try:
+        d = datetime.datetime.strptime(fecha_madrid[:16], "%Y-%m-%dT%H:%M").replace(tzinfo=ZoneInfo("Europe/Madrid"))
+    except (ValueError, TypeError):
+        return ""
+    return d.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def clasificacion(R, partidos, jugadores, calendario, web=None):
+    if web:
+        # fase 2: los managers vienen de la web. Las reglas de puntos e ingresos son las que ha puesto el admin.
+        for k in ("puntos", "ingresos"):
+            if isinstance((web.get("ajustes") or {}).get(k), dict):
+                R[k] = web["ajustes"][k]
+        pl = {p["_id"]: p for p in web.get("plantillas", [])}
+        managers = {}
+        for m in web["miembros"]:
+            if m.get("estado") != "aprobado":
+                continue
+            managers[m["nick"]] = {"uid": m["uid"], "equipo_fumbbl": m.get("equipo_nombre"), "saldo_inicial": m.get("saldo") or 0,
+                                   "saldo_inicial_real": m.get("saldo_inicial"), "jornada_alta": m.get("jornada_alta", 1),
+                                   "jugadores": (pl.get(m["uid"]) or {}).get("jugadores", [])}
+        # de quien era cada jugador en cada momento
+        historia = defaultdict(list)
+        for mv in sorted(web.get("movimientos", []), key=lambda x: x.get("fecha") or ""):
+            historia[mv["pid"]].append((mv.get("fecha") or "", mv.get("a")))
+        uid_a_nick = {v["uid"]: n for n, v in managers.items()}
+
+        def dueno(pid, fecha):
+            f = _utc(fecha)
+            quien = None
+            for cuando, a in historia.get(pid, []):
+                if cuando <= f:
+                    quien = a
+            return uid_a_nick.get(quien)
+    else:
+        plantillas = F.cargar_json(os.path.join(F.DATOS, "plantillas.json"), {"managers": {}})
+        activos = {m["nombre"] for m in (F.cargar_json(os.path.join(F.RAIZ, "config", "managers.json"), []) or [])}
+        managers = {n: v for n, v in plantillas.get("managers", {}).items() if n in activos}
+        dueno = None
     ing = R["ingresos"]
     primera = R["liga_fumbowl"].get("primera_jornada_que_puntua", 1)
     a_mano = R["liga_fumbowl"].get("jornadas_cerradas_a_mano", [])
     # jornadas cerradas por el admin: {ronda: fecha de cierre}. Los partidos de esa ronda jugados
     # despues del cierre no puntuan (asi no cambian ingresos ni primas ya cobrados).
     cierres = {str(r): None for r in a_mano} if isinstance(a_mano, list) else {str(k): v for k, v in a_mano.items()}
+    if web:
+        cierres.update({str(k): v for k, v in (web.get("cierres") or {}).items()})
 
-    # puntos de cada jugador por jornada
+    # puntos de cada jugador por jornada (y, en la fase 2, para el manager que lo tenia ese dia)
     pj = defaultdict(lambda: defaultdict(float))
+    pm = defaultdict(lambda: defaultdict(float))   # manager -> jornada -> puntos
     for p in partidos.values():
         cierre = cierres.get(str(p["ronda"]))
         if cierre and str(p.get("fecha") or "") > cierre:
             continue
         for pid, det in p["detalle"].items():
-            pj[pid][str(p["ronda"])] += F.puntos(det, R)
+            v = F.puntos(det, R)
+            pj[pid][str(p["ronda"])] += v
+            if dueno:
+                n = dueno(pid, p.get("fecha") or "")
+                if n:
+                    pm[n][str(p["ronda"])] += v
     puntos_jugadores = {pid: {r: round(v, 2) for r, v in d.items()} for pid, d in pj.items()}
 
     jornadas = []
@@ -143,7 +202,7 @@ def clasificacion(R, partidos, jugadores, calendario):
             if j["n"] < m.get("jornada_alta", primera):
                 p = None
             else:
-                p = round(sum(puntos_jugadores.get(pid, {}).get(r, 0) for pid in m["jugadores"]), 2)
+                p = round(pm[n].get(r, 0) if dueno else sum(puntos_jugadores.get(pid, {}).get(r, 0) for pid in m["jugadores"]), 2)
             tabla[n]["por_jornada"][r] = p
             pts.append(p)
         if j["cerrada"]:
@@ -163,7 +222,7 @@ def clasificacion(R, partidos, jugadores, calendario):
     for i, t in enumerate(orden, 1):
         t["puesto"] = i
     return {"actualizado": AHORA, "liga": R["liga_fumbowl"].get("nombre", "Fumbowl"),
-            "jornadas": jornadas, "managers": orden, "semilla": plantillas.get("semilla")}, puntos_jugadores
+            "jornadas": jornadas, "managers": orden, "origen": "web" if web else "fichero"}, puntos_jugadores
 
 
 def main():
@@ -172,15 +231,18 @@ def main():
     jugadores = F.cargar_json(os.path.join(F.DATOS, "jugadores.json"), {})
     if "--reprocesar" in sys.argv:
         # recalcula todos los partidos con el codigo actual (las repeticiones ya estan descargadas)
+        # se rehacen tambien los datos de los jugadores (coste, etc.); solo se conservan los despedidos
         partidos = {}
-        for v in jugadores.values():
-            if v.get("estado") == "muerto":
-                v["estado"] = "activo"
-                v.pop("baja_en", None)
+        despedidos = {pid for pid, v in jugadores.items() if v.get("estado") == "despedido"}
+        jugadores.clear()
         log("Reprocesando todos los partidos desde cero")
     ok = True
     try:
         calendario = importar_partidos(R, partidos, jugadores)
+        if "--reprocesar" in sys.argv:
+            for pid in despedidos:
+                if pid in jugadores and jugadores[pid].get("estado") == "activo":
+                    jugadores[pid]["estado"] = "despedido"
         if "--sin-despedidos" not in sys.argv:
             marcar_despedidos(jugadores)
     except Exception as e:  # noqa: BLE001
@@ -192,7 +254,9 @@ def main():
     if calendario:
         F.guardar_json(os.path.join(F.DATOS, "calendario.json"), calendario)
     cal = calendario or F.cargar_json(os.path.join(F.DATOS, "calendario.json"), {})
-    clas, pts = clasificacion(R, partidos, jugadores, cal)
+    web = datos_de_la_web()
+    log("Managers leidos de la web: " + (str(sum(1 for m in web["miembros"] if m.get("estado") == "aprobado")) if web else "la liga aun no esta creada en la web"))
+    clas, pts = clasificacion(R, partidos, jugadores, cal, web)
     F.guardar_json(os.path.join(F.DATOS, "clasificacion.json"), clas)
     F.guardar_json(os.path.join(F.DATOS, "puntos_jugadores.json"), pts)
     log(f"Jugadores: {len(jugadores)} | managers en la clasificacion: {len(clas['managers'])}")

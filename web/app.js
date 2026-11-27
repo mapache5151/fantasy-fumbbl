@@ -4,7 +4,16 @@ const $ = (s) => document.querySelector(s);
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (v, d = 1) => (v === null || v === undefined ? "–" : Number(v).toLocaleString("es-ES", { maximumFractionDigits: d }));
 const k = (v) => (v === null || v === undefined ? "–" : num(v, 1) + "k");
-let estado = { vista: "clasificacion", jornada: null, manager: null, busca: "", division: "" };
+let estado = { vista: "clasificacion", jornada: null, manager: null, busca: "", division: "", orden: "tot", desc: true };
+// columnas ordenables de la pestana Jugadores: clave -> [titulo, valor para ordenar, descendente por defecto]
+const ORDEN = {
+  nombre: ["Jugador", (x) => (x.j.nombre || "").toLowerCase(), false],
+  equipo: ["Equipo", (x) => (x.j.equipo_nombre || "").toLowerCase(), false],
+  tot: ["Puntos", (x) => x.tot, true],
+  media: ["Media", (x) => (x.pj ? x.tot / x.pj : -1e9), true],
+  precio: ["Precio", (x) => x.j.coste || 0, true],
+  dueno: ["Dueño", (x) => x.dueno ? x.dueno.toLowerCase() : "\uffff", false],
+};
 
 async function cargar(nombre, defecto) {
   try {
@@ -81,30 +90,47 @@ function vistaJugadores() {
   const due = duenos();
   const divisiones = [...new Set(Object.values(D.jug).map((j) => j.division))].sort();
   const q = estado.busca.toLowerCase();
+  const [, valor] = ORDEN[estado.orden] || ORDEN.tot;
+  const signo = estado.desc ? -1 : 1;
   const lista = Object.entries(D.jug)
     .filter(([pid, j]) => (!estado.division || j.division === estado.division) &&
       (!q || (j.nombre || "").toLowerCase().includes(q) || (j.equipo_nombre || "").toLowerCase().includes(q)))
-    .map(([pid, j]) => { const p = D.pts[pid] || {}; const vs = Object.values(p); return { pid, j, tot: vs.reduce((a, b) => a + b, 0), pj: vs.length }; })
-    .sort((a, b) => b.tot - a.tot).slice(0, 100);
+    .map(([pid, j]) => { const p = D.pts[pid] || {}; const vs = Object.values(p); return { pid, j, tot: vs.reduce((a, b) => a + b, 0), pj: vs.length, dueno: due[pid] || "" }; })
+    .sort((a, b) => { const va = valor(a), vb = valor(b); return va < vb ? -signo : va > vb ? signo : b.tot - a.tot; })
+    .slice(0, 100);
+  const th = (clave, clase = "") => {
+    const flecha = estado.orden === clave ? (estado.desc ? " ▼" : " ▲") : "";
+    return `<th class="ordenable ${clase}" data-orden="${clave}">${ORDEN[clave][0]}${flecha}</th>`;
+  };
   return `<div class="controles"><input id="busca" placeholder="Buscar jugador o equipo" value="${esc(estado.busca)}">
-    <select id="selDivision"><option value="">Todas las divisiones</option>${divisiones.map((d) => `<option ${d === estado.division ? "selected" : ""}>${esc(d)}</option>`).join("")}</select></div>
-    <div class="scroll"><table class="tabla"><thead><tr><th>Jugador</th><th class="ocultar-movil">Equipo</th><th class="num">Puntos</th>
-    <th class="num ocultar-movil">Media</th><th class="num ocultar-movil">Precio</th><th>Dueño</th></tr></thead><tbody>
+    <select id="selDivision"><option value="">Todas las divisiones</option>${divisiones.map((d) => `<option ${d === estado.division ? "selected" : ""}>${esc(d)}</option>`).join("")}</select>
+    <select id="selOrden">${Object.entries(ORDEN).map(([c, o]) => `<option value="${c}" ${c === estado.orden ? "selected" : ""}>Ordenar: ${o[0]}</option>`).join("")}</select></div>
+    <div class="scroll"><table class="tabla"><thead><tr>${th("nombre")}${th("equipo", "ocultar-movil")}${th("tot", "num")}
+    ${th("media", "num ocultar-movil")}${th("precio", "num ocultar-movil")}${th("dueno")}</tr></thead><tbody>
     ${lista.map((x) => `<tr><td><b>${esc(x.j.nombre)}</b>${chipEstado(x.j)}<div class="sub">${esc(x.j.posicion || "")}</div></td>
       <td class="ocultar-movil">${esc(x.j.equipo_nombre || "")}<div class="sub">${esc(x.j.division || "")}</div></td>
       <td class="num"><b>${num(x.tot)}</b></td><td class="num ocultar-movil">${x.pj ? num(x.tot / x.pj) : "–"}</td>
-      <td class="num ocultar-movil">${k((x.j.coste || 0) / 1000)}</td><td>${due[x.pid] ? esc(due[x.pid]) : '<span class="sub">libre</span>'}</td></tr>`).join("")}
-    </tbody></table></div><p class="sub">Se muestran los 100 mejores con el filtro actual.</p>`;
+      <td class="num ocultar-movil">${k((x.j.coste || 0) / 1000)}</td><td>${x.dueno ? esc(x.dueno) : (x.j.tipo === "Regular" || x.j.tipo === "Big Guy" ? '<span class="sub">libre</span>' : '<span class="sub">no fichable</span>')}</td></tr>`).join("")}
+    </tbody></table></div><p class="sub">Se muestran los 100 primeros con el filtro y el orden actuales. Pulsa en el título de una columna para ordenar; otra vez para invertir.</p>`;
+}
+
+function ordenarPor(clave) {
+  if (estado.orden === clave) estado.desc = !estado.desc;
+  else { estado.orden = clave; estado.desc = ORDEN[clave][2]; }
+  pintar();
 }
 
 function pintar() {
   document.querySelectorAll("#pestanas button").forEach((b) => b.classList.toggle("activo", b.dataset.v === estado.vista));
-  const v = { clasificacion: vistaClasificacion, jornadas: vistaJornadas, plantillas: vistaPlantillas, jugadores: vistaJugadores }[estado.vista];
+  const v = { clasificacion: vistaClasificacion, jornadas: vistaJornadas, plantillas: vistaPlantillas, jugadores: vistaJugadores, ...(window.VISTAS || {}) }[estado.vista] || vistaClasificacion;
   $("#vista").innerHTML = v();
   document.querySelectorAll("tr[data-m]").forEach((tr) => tr.addEventListener("click", () => { estado.manager = tr.dataset.m; estado.vista = "plantillas"; pintar(); }));
   const sj = $("#selJornada"); if (sj) sj.onchange = () => { estado.jornada = sj.value; pintar(); };
   const sm = $("#selManager"); if (sm) sm.onchange = () => { estado.manager = sm.value; pintar(); };
   const sd = $("#selDivision"); if (sd) sd.onchange = () => { estado.division = sd.value; pintar(); };
+  const so = $("#selOrden"); if (so) so.onchange = () => ordenarPor(so.value);
+  document.querySelectorAll("th[data-orden]").forEach((t) => t.addEventListener("click", () => ordenarPor(t.dataset.orden)));
+  if (window.trasPintar) window.trasPintar();
   const bu = $("#busca"); if (bu) bu.oninput = () => { estado.busca = bu.value; const pos = bu.selectionStart; pintar(); const n = $("#busca"); n.focus(); n.setSelectionRange(pos, pos); };
 }
 

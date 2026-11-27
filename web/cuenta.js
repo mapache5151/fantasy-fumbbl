@@ -1,0 +1,252 @@
+// Inicio de sesion, registro, unirse a la liga, panel de admin e historial (fase 2, paso 1).
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signOut, onAuthStateChanged }
+  from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+
+// Configuracion publica del proyecto (no es secreta: identifica el proyecto, la seguridad esta en el servidor)
+const app = initializeApp({
+  apiKey: "AIzaSyCkWWF1x-8dJSeu01P4mPcc9ISt6YnDdkM",
+  authDomain: "fantasy-fumbbl.firebaseapp.com",
+  projectId: "fantasy-fumbbl",
+  appId: "1:613206493240:web:76764445bf3ec3f5ea3ecd",
+});
+const auth = getAuth(app);
+const LIGA = "fumbowl";
+const C = { user: null, yo: null, liga: null, miembros: [], historial: [], cargando: false };
+
+const $ = (s) => document.querySelector(s);
+const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fecha = (iso) => (iso ? new Date(iso).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" }) : "");
+
+function aviso(txt) {
+  const d = document.createElement("div");
+  d.className = "mensaje"; d.textContent = txt;
+  document.body.appendChild(d);
+  setTimeout(() => d.remove(), 4000);
+}
+
+async function api(ruta, cuerpo) {
+  const h = {};
+  if (C.user) h.authorization = "Bearer " + (await C.user.getIdToken());
+  const r = await fetch("/api/" + ruta, cuerpo ? { method: "POST", headers: { ...h, "content-type": "application/json" }, body: JSON.stringify(cuerpo) } : { headers: h });
+  const j = await r.json().catch(() => ({ error: "Respuesta no válida del servidor" }));
+  if (!r.ok) throw new Error(j.error || "Error");
+  return j;
+}
+
+// ---------- estado de la cuenta ----------
+const miMiembro = () => C.user && C.miembros.find((m) => m.uid === C.user.uid);
+const soyAdmin = () => !!(C.yo && C.liga && (C.yo.superadmin || C.liga.admin_uid === C.user.uid || (C.liga.coadmins || []).includes(C.user.uid)));
+const soyAdminPrincipal = () => !!(C.yo && C.liga && (C.yo.superadmin || C.liga.admin_uid === C.user.uid));
+
+async function recargarLiga() {
+  try {
+    const j = await api("liga?l=" + LIGA);
+    C.liga = j.liga; C.miembros = j.miembros; C.historial = j.historial;
+  } catch (e) { C.liga = null; C.miembros = []; C.historial = []; }
+}
+
+async function recargarTodo() {
+  C.yo = C.user ? await api("yo").catch(() => null) : null;
+  await recargarLiga();
+  pintarCabecera();
+  ponerPestanas();
+  if (C.user && C.yo && !C.yo.nick) pedirNick();
+  window.pintar();
+}
+
+function pintarCabecera() {
+  const c = $("#cuenta");
+  if (!c) return;
+  if (!C.user) { c.innerHTML = `<button class="btn" id="entrar">Entrar con Google</button>`; $("#entrar").onclick = entrar; return; }
+  const nick = C.yo && C.yo.nick ? C.yo.nick : "sin nick";
+  c.innerHTML = `<span class="sub">${esc(nick)}${C.yo && C.yo.superadmin ? " · superadmin" : ""}</span><button class="btn sec" id="salir">Salir</button>`;
+  $("#salir").onclick = () => signOut(auth);
+}
+
+async function entrar() {
+  const p = new GoogleAuthProvider();
+  try { await signInWithPopup(auth, p); }
+  catch (e) {
+    if (/popup-blocked|operation-not-supported/.test(e.code || "")) await signInWithRedirect(auth, p);
+    else if (!/popup-closed|cancelled-popup/.test(e.code || "")) aviso("No se pudo entrar: " + (e.message || e));
+  }
+}
+
+function pedirNick() {
+  if ($("#modalNick")) return;
+  const m = document.createElement("div");
+  m.className = "modal"; m.id = "modalNick";
+  m.innerHTML = `<div class="caja"><h3>Elige tu nick</h3>
+    <div class="aviso">Tu nick debe coincidir con tu nick de FUMBBL.</div>
+    <div class="fila"><input id="nickNuevo" maxlength="30" placeholder="Tu nick de FUMBBL" style="flex:1"></div>
+    <p class="sub">Solo se puede elegir una vez. Si te equivocas, el superadmin puede cambiarlo.</p>
+    <div class="fila"><button class="btn" id="nickOk">Guardar</button><button class="btn sec" id="nickNo">Ahora no</button></div></div>`;
+  document.body.appendChild(m);
+  $("#nickNo").onclick = () => m.remove();
+  $("#nickOk").onclick = async () => {
+    const b = $("#nickOk"); b.disabled = true;
+    try { await api("registro", { nick: $("#nickNuevo").value }); m.remove(); aviso("Nick guardado"); await recargarTodo(); }
+    catch (e) { aviso(e.message); b.disabled = false; }
+  };
+}
+
+// ---------- pestañas nuevas ----------
+function ponerPestanas() {
+  const nav = $("#pestanas");
+  const quiero = [["mi_liga", "Mi liga"], ["historial", "Historial"]];
+  if (soyAdmin() || (C.yo && C.yo.superadmin)) quiero.push(["admin", "Admin"]);
+  nav.querySelectorAll("button[data-extra]").forEach((b) => b.remove());
+  for (const [v, t] of quiero) {
+    const b = document.createElement("button");
+    b.dataset.v = v; b.dataset.extra = "1"; b.textContent = t;
+    b.onclick = () => { estado.vista = v; window.pintar(); };
+    nav.appendChild(b);
+  }
+}
+
+// equipos de la liga, sacados de los partidos ya importados
+let equipos = null;
+async function cargarEquipos() {
+  if (equipos) return equipos;
+  const r = await fetch("datos/partidos.json?v=" + Date.now());
+  const p = r.ok ? await r.json() : {};
+  const e = {};
+  for (const x of Object.values(p)) for (const l of ["local", "visitante"]) if (x[l]) e[x[l].id] = x[l];
+  equipos = Object.values(e).sort((a, b) => a.nombre.localeCompare(b.nombre));
+  return equipos;
+}
+
+function vistaMiLiga() {
+  if (!C.user) return `<div class="aviso">Entra con tu cuenta de Google para unirte al fantasy.</div>`;
+  if (!C.yo || !C.yo.nick) return `<div class="aviso">Primero elige tu nick. <button class="btn" id="abrirNick">Elegir nick</button></div>`;
+  if (!C.liga) return `<div class="aviso">Esta liga todavía no está abierta.</div>`;
+  const m = miMiembro();
+  if (m && m.estado === "aprobado") return `<div class="caja"><h3>Estás dentro de ${esc(C.liga.nombre)}</h3>
+    <p>Saldo: <b>${m.saldo}k</b>. Presupuesto con el que entraste: ${m.saldo_inicial}k. Empiezas a puntuar desde la jornada ${m.jornada_alta}.</p>
+    <p class="sub">Tu plantilla aparece en la pestaña Plantillas tras la próxima actualización de datos.</p></div>`;
+  if (m && m.estado === "pendiente") return `<div class="caja"><h3>Solicitud enviada</h3><p>Tu solicitud para unirte a ${esc(C.liga.nombre)} está pendiente. El admin la revisará.</p>
+    ${m.aviso_nick ? `<div class="aviso rojo">Tu nick no coincide con el entrenador del equipo que elegiste (${esc(m.entrenador_fumbbl)}). El admin lo verá.</div>` : ""}</div>`;
+  if (m && m.estado === "expulsado" && !m.readmitible) return `<div class="aviso rojo">Fuiste expulsado de esta liga. Solo el admin puede permitirte volver.</div>`;
+  const rech = m && m.estado === "rechazado" ? `<div class="aviso rojo">Tu solicitud anterior fue rechazada. Puedes volver a pedirlo.</div>` : "";
+  return `${rech}<div class="caja"><h3>Unirse a ${esc(C.liga.nombre)}</h3>
+    <div class="fila"><label><input type="radio" name="part" value="si" checked> Juego en la liga de FUMBBL</label>
+    <label><input type="radio" name="part" value="no"> Solo juego al fantasy</label></div>
+    <div class="fila" id="filaEquipo"><select id="selEquipo" style="flex:1"><option value="">Cargando equipos…</option></select></div>
+    <div class="fila"><button class="btn" id="solicitar">Pedir unirme</button></div>
+    <p class="sub">El admin aprobará tu solicitud. Al aprobarla recibirás 11 jugadores al azar.</p></div>`;
+}
+
+function vistaHistorial() {
+  if (!C.liga) return `<div class="aviso">Esta liga todavía no está abierta.</div>`;
+  if (!C.historial.length) return `<div class="aviso">Todavía no hay acciones.</div>`;
+  return `<p class="sub">Todo lo que hacen el superadmin, el admin y los co-admins queda aquí, a la vista de todos.</p>
+  <div class="scroll"><table class="tabla"><thead><tr><th>Fecha</th><th>Quién</th><th>Qué</th></tr></thead><tbody>
+  ${C.historial.map((h) => `<tr><td class="sub">${fecha(h.fecha)}</td><td><b>${esc(h.nick)}</b><div class="sub">${esc(h.rol)}</div></td>
+    <td>${esc(h.accion)}${h.detalle ? `<div class="sub">${esc(h.detalle)}</div>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+// ajustes que se pueden cambiar desde el panel (valores simples)
+function ajustesPlanos(obj, pre = "") {
+  const out = [];
+  for (const [k, v] of Object.entries(obj || {})) {
+    if (k.startsWith("_")) continue;
+    const ruta = pre ? pre + "." + k : k;
+    if (v !== null && typeof v === "object" && !Array.isArray(v)) out.push(...ajustesPlanos(v, ruta));
+    else if (typeof v === "number" || typeof v === "boolean" || v === null || (Array.isArray(v) && v.every((x) => typeof x === "number"))) out.push([ruta, v]);
+  }
+  return out;
+}
+
+function vistaAdmin() {
+  if (!C.yo) return `<div class="aviso">Entra con tu cuenta.</div>`;
+  if (!C.liga) {
+    if (C.yo.superadmin) return `<div class="caja"><h3>Abrir el fantasy de Fumbowl</h3><p>La liga todavía no existe en la base de datos. Al crearla quedarás como admin.</p>
+      <button class="btn" id="crearLiga">Crear liga Fumbowl 2026</button></div>`;
+    return `<div class="aviso">Esta liga todavía no está abierta.</div>`;
+  }
+  if (!soyAdmin()) return `<div class="aviso">No eres admin de esta liga.</div>`;
+  const pend = C.miembros.filter((m) => m.estado === "pendiente");
+  const act = C.miembros.filter((m) => m.estado === "aprobado");
+  const exp = C.miembros.filter((m) => m.estado === "expulsado");
+  const co = new Set(C.liga.coadmins || []);
+  const jornadas = (D.clas && D.clas.jornadas) || [];
+  const cierres = C.liga.cierres || {};
+  const b = (acc, uid, txt, cls = "sec") => `<button class="btn ${cls}" data-acc="${acc}" data-uid="${esc(uid)}">${txt}</button>`;
+  return `<p class="sub">Admin: <b>${esc(C.liga.admin_nick)}</b>${co.size ? ` · Co-admins: ${C.miembros.filter((m) => co.has(m.uid)).map((m) => esc(m.nick)).join(", ")}` : ""}. Todo lo que hagas aquí queda en el Historial.</p>
+  <div class="caja"><h3>Solicitudes pendientes (${pend.length})</h3>
+    ${pend.length ? pend.map((m) => `<div class="fila"><b>${esc(m.nick)}</b>
+      <span class="sub">${m.participa ? `juega con ${esc(m.equipo_nombre)} (entrenador ${esc(m.entrenador_fumbbl)})` : "solo fantasy"} · ${fecha(m.solicitud)}</span>
+      ${m.aviso_nick ? `<span class="chip muerto">el nick no coincide con el entrenador</span>` : ""}
+      ${b("aprobar", m.uid, "Aprobar y repartir", "")} ${b("rechazar", m.uid, "Rechazar", "peligro")}</div>`).join("") : `<p class="sub">No hay solicitudes.</p>`}</div>
+  <div class="caja"><h3>Managers (${act.length})</h3>
+    ${act.map((m) => `<div class="fila"><b>${esc(m.nick)}</b>${m.uid === C.liga.admin_uid ? ` <span class="chip cerrada">admin</span>` : co.has(m.uid) ? ` <span class="chip abierta">co-admin</span>` : ""}
+      <span class="sub">saldo ${m.saldo}k · ${m.participa ? esc(m.equipo_nombre) : "solo fantasy"}</span>
+      ${soyAdminPrincipal() && m.uid !== C.liga.admin_uid ? (co.has(m.uid) ? b("coadmin_quitar", m.uid, "Quitar co-admin") : b("coadmin_poner", m.uid, "Hacer co-admin")) + b("ceder", m.uid, "Cederle el admin") : ""}
+      ${C.yo.superadmin ? b("nick", m.uid, "Cambiar nick") : ""}
+      ${m.uid !== C.liga.admin_uid ? b("expulsar", m.uid, "Expulsar", "peligro") : ""}</div>`).join("") || `<p class="sub">Todavía no hay managers.</p>`}
+    ${exp.length ? `<p class="sub">Expulsados: ${exp.map((m) => `${esc(m.nick)} ${m.readmitible ? "(puede volver)" : b("readmitir", m.uid, "Permitir volver")}`).join(" · ")}</p>` : ""}</div>
+  <div class="caja"><h3>Jornadas</h3><p class="sub">Cierra una jornada si quedan partidos suspendidos. Los partidos de esa jornada jugados después no puntúan. Se aplica en la próxima actualización de datos.</p>
+    ${jornadas.map((j) => `<div class="fila">Jornada ${j.n}: ${j.jugados}/${j.total} jugados
+      ${cierres[j.n] ? `<span class="chip cerrada">cerrada a mano ${esc(cierres[j.n].replace("T", " "))}</span>${b("abrir_jornada", j.n, "Reabrir")}`
+        : j.cerrada ? `<span class="chip cerrada">terminada</span>` : b("cerrar_jornada", j.n, "Dar por terminada")}</div>`).join("")}</div>
+  <div class="caja"><h3>Ajustes de la liga</h3><p class="sub">Para listas (por ejemplo primas) escribe los números separados por comas. Vacío = sin límite.</p>
+    ${ajustesPlanos(C.liga.ajustes).map(([r, v]) => `<div class="fila"><span style="flex:1">${esc(r)}</span>
+      <input data-ruta="${esc(r)}" value="${esc(Array.isArray(v) ? v.join(", ") : v ?? "")}" style="width:120px"><button class="btn sec" data-guardar="${esc(r)}">Guardar</button></div>`).join("")}</div>`;
+}
+
+async function accionAdmin(acc, uid) {
+  const m = C.miembros.find((x) => x.uid === uid);
+  const nom = m ? m.nick : uid;
+  const textos = { aprobar: `¿Aprobar a ${nom}? Recibirá 11 jugadores al azar.`, rechazar: `¿Rechazar la solicitud de ${nom}?`,
+    expulsar: `¿Expulsar a ${nom}? Sus jugadores quedarán libres y su dinero y su clasificación desaparecerán. No se puede deshacer.`,
+    ceder: `¿Ceder el puesto de admin a ${nom}? Dejarás de ser admin.`, cerrar_jornada: `¿Dar por terminada la jornada ${uid}?`, abrir_jornada: `¿Reabrir la jornada ${uid}?` };
+  const cuerpo = { liga: LIGA, accion: acc, uid };
+  if (acc === "cerrar_jornada" || acc === "abrir_jornada") { cuerpo.jornada = uid; delete cuerpo.uid; }
+  if (acc === "nick") { const n = prompt(`Nuevo nick para ${nom}:`, nom); if (!n) return; cuerpo.nick = n; }
+  else if (textos[acc] && !confirm(textos[acc])) return;
+  try {
+    const r = await api("admin", cuerpo);
+    aviso(acc === "aprobar" ? `${nom} aprobado: ${r.jugadores.length} jugadores por ${r.coste}k, saldo ${r.saldo}k` : "Hecho");
+    await recargarLiga(); window.pintar();
+  } catch (e) { aviso(e.message); }
+}
+
+// enganches despues de pintar cada vista
+window.trasPintar = () => {
+  const n = $("#abrirNick"); if (n) n.onclick = pedirNick;
+  const cl = $("#crearLiga");
+  if (cl) cl.onclick = async () => {
+    try {
+      const cierres = {};
+      await api("superadmin", { accion: "crear_liga", id: LIGA, nombre: "Fumbowl 2026", grupo: 13713, cierres });
+      aviso("Liga creada"); await recargarTodo();
+    } catch (e) { aviso(e.message); }
+  };
+  document.querySelectorAll("[data-acc]").forEach((b) => (b.onclick = () => accionAdmin(b.dataset.acc, b.dataset.uid)));
+  document.querySelectorAll("[data-guardar]").forEach((b) => (b.onclick = async () => {
+    const r = b.dataset.guardar;
+    const v = document.querySelector(`input[data-ruta="${CSS.escape(r)}"]`).value;
+    try { await api("admin", { liga: LIGA, accion: "ajuste", ruta: r, valor: v }); aviso("Ajuste guardado"); await recargarLiga(); window.pintar(); }
+    catch (e) { aviso(e.message); }
+  }));
+  const sel = $("#selEquipo");
+  if (sel && sel.options.length === 1) cargarEquipos().then((eq) => {
+    sel.innerHTML = `<option value="">Elige tu equipo</option>` + eq.map((e) => `<option value="${esc(e.id)}">${esc(e.nombre)} (${esc(e.entrenador)})</option>`).join("");
+  });
+  document.querySelectorAll('input[name="part"]').forEach((r) => (r.onchange = () => { $("#filaEquipo").style.display = r.value === "si" && r.checked ? "" : r.checked ? "none" : $("#filaEquipo").style.display; }));
+  const so = $("#solicitar");
+  if (so) so.onclick = async () => {
+    const participa = document.querySelector('input[name="part"]:checked').value === "si";
+    so.disabled = true;
+    try {
+      const r = await api("solicitar", { liga: LIGA, participa, equipo_fumbbl: participa ? $("#selEquipo").value : null });
+      aviso(r.aviso_nick ? "Solicitud enviada. Ojo: tu nick no coincide con el entrenador de ese equipo" : "Solicitud enviada");
+      await recargarLiga(); window.pintar();
+    } catch (e) { aviso(e.message); so.disabled = false; }
+  };
+};
+
+window.VISTAS = { mi_liga: vistaMiLiga, historial: vistaHistorial, admin: vistaAdmin };
+
+onAuthStateChanged(auth, async (u) => { C.user = u; await recargarTodo(); });
