@@ -27,7 +27,9 @@ function vistaClasificacion() {
   const ms = D.clas.managers || [];
   if (!ms.length) return `<div class="aviso">Todavía no se ha hecho el reparto de jugadores. En cuanto el admin lo lance, aquí aparecerá la clasificación.</div>`;
   const jornadas = D.clas.jornadas || [];
-  const ult = jornadas.length ? String(jornadas[jornadas.length - 1].n) : null;
+  // jornada en juego: la ultima que ya tiene algun partido jugado
+  const enJuego = jornadas.filter(j => j.jugados > 0);
+  const ult = enJuego.length ? String(enJuego[enJuego.length - 1].n) : (jornadas.length ? String(jornadas[0].n) : null);
   return `<div class="scroll"><table class="tabla"><thead><tr><th>#</th><th>Manager</th><th class="num">Puntos</th>
     <th class="num ocultar-movil">J${ult ?? ""}</th><th class="num">Saldo</th><th class="num ocultar-movil">Plantilla</th></tr></thead><tbody>
     ${ms.map((t) => `<tr class="clic" data-m="${esc(t.nombre)}"><td class="pos">${t.puesto}</td><td>${esc(t.nombre)}</td>
