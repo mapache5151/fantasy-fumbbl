@@ -107,6 +107,7 @@ function ponerPestanas() {
     b.onclick = () => { estado.vista = v; window.pintar(); };
     nav.appendChild(b);
   }
+  const ct = document.getElementById("pestContacto"); if (ct) nav.appendChild(ct);
 }
 
 // equipos de la liga, sacados de los partidos ya importados

@@ -341,9 +341,8 @@ async function repartir(context, lid, liga, m) {
     { poner: `ligas/${lid}/alineaciones/${db.nuevoId()}`, datos: { uid: m.uid, convocados: pids.slice(0, 11), fecha } },
   ];
   for (const pid of pids) {
-    const protDias = Number((aj.managers || {}).nuevo_proteccion_dias || 0);
-    ops.push({ poner: `ligas/${lid}/propiedad/${pid}`, datos: { uid: m.uid, desde: fecha, blindaje: 0,
-      protegido_hasta: protDias ? new Date(Date.now() + protDias * 86400e3).toISOString() : null }, soloSiNoExiste: true });
+    // los jugadores del reparto no llegan protegidos
+    ops.push({ poner: `ligas/${lid}/propiedad/${pid}`, datos: { uid: m.uid, desde: fecha, blindaje: 0, protegido_hasta: null, origen: "reparto" }, soloSiNoExiste: true });
     ops.push({ poner: `ligas/${lid}/movimientos/${db.nuevoId()}`, datos: { pid, de: null, a: m.uid, tipo: "reparto", precio: coste(pid), fecha } });
   }
   return { ops, jugadores: pids, coste: total, presupuesto, saldo, jornada_alta: jornadaAlta };

@@ -143,6 +143,9 @@ export async function mantenimiento(context, lid) {
       ops.push(mov(X, { pid: p._id, de: p.uid, a: null, tipo: "baja_" + j.estado, precio: 0 }));
     }
   }
+  // repartos antiguos (antes llegaban protegidos): se les quita la proteccion
+  for (const p of propiedad) if (!p.origen && p.protegido_hasta) ops.push({ cambiar: ruta(X, `propiedad/${p._id}`), datos: { protegido_hasta: null, origen: "reparto" } });
+
   // jugadores muertos en una subasta abierta: se cancela
   for (const s of subastas) if (X.J[s._id] && X.J[s._id].estado !== "activo") { ops.push({ borrar: ruta(X, `subastas/${s._id}`) }); s._fuera = true; }
 
@@ -157,7 +160,7 @@ export async function mantenimiento(context, lid) {
     if (g && g.estado === "aprobado" && disponible(X, g) + (saldo[g.uid] || 0) - (comprometido[g.uid] || 0) >= s.puja && !propiedad.find((p) => p._id === s._id)
         && !comprobarLimites(X, g, plG.jugadores || [], [s._id])) {
       suma(g.uid, -s.puja);
-      ops.push({ poner: ruta(X, `propiedad/${s._id}`), datos: { uid: g.uid, desde: ahora }, soloSiNoExiste: true });
+      ops.push({ poner: ruta(X, `propiedad/${s._id}`), datos: { uid: g.uid, desde: ahora, origen: "subasta" }, soloSiNoExiste: true });
       ops.push(mov(X, { pid: s._id, de: null, a: g.uid, tipo: "subasta", precio: s.puja }));
       const pl = PL[g.uid] || (PL[g.uid] = { _id: g.uid, jugadores: [], convocados: [], convocatorias: {} });
       pl.jugadores = [...(pl.jugadores || []), s._id];
@@ -323,7 +326,7 @@ export async function pagarClausula(context, u, b) {
   const ahora = ahoraIso();
   try {
     await db.lote(X.env, [
-      { poner: ruta(X, `propiedad/${pid}`), datos: { uid: u.uid, desde: ahora, blindaje: 0, protegido_hasta: sumarDias(ahora, Number(c.proteccion_dias ?? 14)),
+      { poner: ruta(X, `propiedad/${pid}`), datos: { uid: u.uid, desde: ahora, blindaje: 0, origen: "clausula", protegido_hasta: sumarDias(ahora, Number(c.proteccion_dias ?? 14)),
         revancha_uid: p.uid, revancha_hasta: sumarDias(ahora, Number(c.sin_revancha_dias ?? 28)) }, version: p._ut },
       { poner: ruta(X, `plantillas/${p.uid}`), datos: sinJugadores(plA, [pid]) },
       { poner: ruta(X, `plantillas/${u.uid}`), datos: sinJugadores(plB, [], [pid]) },
@@ -397,11 +400,11 @@ export async function responderOferta(context, u, b) {
   const pagaPorCadaPido = o.pido.length ? Math.max(o.dinero, 0) / o.pido.length : 0;
   const pagaPorCadaDoy = o.doy.length ? Math.max(-o.dinero, 0) / o.doy.length : 0;
   for (const pid of o.doy) {
-    ops.push({ poner: ruta(X, `propiedad/${pid}`), datos: { uid: o.para, desde: ahora, blindaje: 0, protegido_hasta: sumarDias(ahora, proteccion) }, version: P[pid]._ut });
+    ops.push({ poner: ruta(X, `propiedad/${pid}`), datos: { uid: o.para, desde: ahora, blindaje: 0, origen: tipo, protegido_hasta: sumarDias(ahora, proteccion) }, version: P[pid]._ut });
     ops.push(mov(X, { pid, de: o.de, a: o.para, tipo, precio: r1(pagaPorCadaDoy), recibido: r1(pagaPorCadaDoy), grupo }));
   }
   for (const pid of o.pido) {
-    ops.push({ poner: ruta(X, `propiedad/${pid}`), datos: { uid: o.de, desde: ahora, blindaje: 0, protegido_hasta: sumarDias(ahora, proteccion) }, version: P[pid]._ut });
+    ops.push({ poner: ruta(X, `propiedad/${pid}`), datos: { uid: o.de, desde: ahora, blindaje: 0, origen: tipo, protegido_hasta: sumarDias(ahora, proteccion) }, version: P[pid]._ut });
     ops.push(mov(X, { pid, de: o.para, a: o.de, tipo, precio: r1(pagaPorCadaPido), recibido: r1(pagaPorCadaPido), grupo }));
   }
   if (o.dinero) {
