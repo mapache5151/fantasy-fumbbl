@@ -1,0 +1,217 @@
+// Mi equipo (convocados, venta rapida, blindaje, ofertas), Mercado (subasta, plantillas rivales, clausulas, ofertas) y Chat.
+import { C, $, esc, fecha, aviso, api, LIGA, miMiembro } from "./cuenta.js";
+
+const M = { datos: null, cargando: false, rival: null, oferta: null, chat: [], chatDesde: null, chatTimer: null };
+const k = (v) => (v === null || v === undefined ? "–" : Number(v).toLocaleString("es-ES", { maximumFractionDigits: 1 }) + "k");
+const J = () => window.D.jug || {};
+const nombreJ = (pid) => (J()[pid] ? J()[pid].nombre : pid);
+const precio = (pid) => ((J()[pid] && J()[pid].coste) || 0) / 1000;
+const ptsJ = (pid) => Object.values((window.D.pts || {})[pid] || {}).reduce((a, b) => a + b, 0);
+const ahora = () => new Date().toISOString();
+const restante = (iso) => {
+  const s = Math.max(0, (new Date(iso) - Date.now()) / 1000);
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+};
+const nickDe = (uid) => { const m = C.miembros.find((x) => x.uid === uid); return m ? m.nick : "?"; };
+
+async function cargar(forzar) {
+  if (M.cargando || (M.datos && !forzar)) return;
+  M.cargando = true;
+  try { M.datos = await api("mercado?l=" + LIGA); } catch (e) { aviso(e.message); }
+  M.cargando = false;
+  window.pintar();
+}
+
+function filaJugador(pid, extra = "") {
+  const j = J()[pid] || { nombre: pid };
+  return `<b>${esc(j.nombre)}</b> <span class="sub">${esc(j.posicion || "")} · ${esc(j.equipo_nombre || "")}</span>${window.statsJugador ? window.statsJugador(j) : ""}
+    <div class="sub">Precio ${k(precio(pid))} · ${Math.round(ptsJ(pid) * 10) / 10} puntos${extra}</div>`;
+}
+
+function proteccionTxt(p) {
+  if (!p) return "";
+  const t = [];
+  if (p.protegido_hasta && p.protegido_hasta > ahora()) t.push(`protegido ${restante(p.protegido_hasta)}`);
+  if (p.revancha_hasta && p.revancha_hasta > ahora()) t.push(`sin revancha ${restante(p.revancha_hasta)}`);
+  return t.length ? ` · <span class="chip abierta">${t.join(" · ")}</span>` : "";
+}
+
+// ---------------- Mi equipo ----------------
+function vistaMiEquipo() {
+  if (!M.datos) { cargar(); return `<p class="sub">Cargando…</p>`; }
+  const yo = M.datos.yo;
+  if (!yo) return `<div class="aviso">No estás dentro de esta liga.</div>`;
+  const conv = new Set(yo.plantilla.convocados || []);
+  const jug = (yo.plantilla.jugadores || []).slice().sort((a, b) => precio(b) - precio(a));
+  const jornada = M.datos.jornada_actual;
+  const jugado = new Set();
+  for (const p of Object.values(window.D.partidos || {})) if (Number(p.ronda) === jornada) for (const pid of Object.keys(p.detalle || {})) jugado.add(pid);
+  const ofertas = yo.ofertas || [];
+  return `<div class="caja"><h3>${esc(yo.nick)}</h3>
+    <p>Dinero disponible: <b>${k(yo.disponible)}</b>${yo.comprometido ? ` <span class="sub">(${k(yo.comprometido)} comprometidos en pujas que vas ganando)</span>` : ""}
+    ${yo.disponible < 0 ? `<div class="aviso rojo">Estás en negativo: no puedes fichar ni pujar, puntúas a la mitad en la clasificación y no cobras primas hasta que vuelvas a positivo.</div>` : ""}</p>
+    <p class="sub">Marca tus convocados (como mucho 11). Solo puntúan si están convocados a la hora de su partido. Si tienes menos de 11 convocados disponibles, se completa solo con tus suplentes de más valor.
+    ${jornada ? `No puedes convocar a quien ya ha jugado en la jornada ${jornada}.` : ""}</p>
+    <div class="fila"><button class="btn" id="guardarConv">Guardar convocados</button> <span class="sub" id="cuentaConv">${conv.size}/11</span></div></div>
+    <div class="tarjetas">${jug.map((pid) => {
+      const p = M.datos.propiedad[pid] || {};
+      const bloqueado = !conv.has(pid) && jugado.has(pid);
+      return `<div class="tarjeta"><label class="fila" style="margin:0"><input type="checkbox" data-conv="${esc(pid)}" ${conv.has(pid) ? "checked" : ""} ${bloqueado ? "disabled" : ""}>
+        <span>${conv.has(pid) ? "Convocado" : "Suplente"}${bloqueado ? " · ya jugó esta jornada" : ""}</span></label>
+        ${filaJugador(pid, ` · cláusula ${k(p.clausula)}${proteccionTxt(p)}`)}
+        <div class="fila"><button class="btn sec" data-vender="${esc(pid)}">Venta rápida ${k(Math.round(precio(pid) * 0.8 * 10) / 10)}</button>
+        <input class="corto" type="number" min="1" placeholder="k" data-blinda-k="${esc(pid)}"><button class="btn sec" data-blindar="${esc(pid)}">Blindar</button></div></div>`;
+    }).join("") || `<p class="sub">No tienes jugadores.</p>`}</div>
+    <div class="caja" style="margin-top:14px"><h3>Ofertas</h3>${ofertas.length ? ofertas.map((o) => {
+      const mia = o.de === C.user.uid;
+      const dinero = o.dinero ? (o.dinero > 0 ? `${esc(o.de_nick)} paga ${k(o.dinero)}` : `${esc(o.para_nick)} paga ${k(-o.dinero)}`) : "";
+      return `<div class="fila" style="border-bottom:1px solid var(--linea);padding-bottom:8px">
+        <div style="flex:1"><b>${mia ? "Tú → " + esc(o.para_nick) : esc(o.de_nick) + " → tú"}</b> <span class="sub">${fecha(o.fecha)} · ${esc(o.estado)}</span>
+        <div class="sub">${esc(o.de_nick)} da: ${o.doy.map(nombreJ).map(esc).join(", ") || "nada"} · ${esc(o.para_nick)} da: ${o.pido.map(nombreJ).map(esc).join(", ") || "nada"}${dinero ? " · " + dinero : ""}</div></div>
+        ${o.estado === "pendiente" ? (mia ? `<button class="btn sec" data-oferta="${o._id}" data-resp="cancelar">Cancelar</button>`
+          : `<button class="btn" data-oferta="${o._id}" data-resp="aceptar">Aceptar</button><button class="btn peligro" data-oferta="${o._id}" data-resp="rechazar">Rechazar</button>`) : ""}</div>`;
+    }).join("") : `<p class="sub">No tienes ofertas. Puedes hacer una desde la pestaña Mercado, en «Plantillas rivales».</p>`}</div>`;
+}
+
+// ---------------- Mercado ----------------
+function vistaMercado() {
+  if (!M.datos) { cargar(); return `<p class="sub">Cargando…</p>`; }
+  const d = M.datos, yo = d.yo;
+  const rivales = C.miembros.filter((m) => m.estado === "aprobado" && (!C.user || m.uid !== C.user.uid));
+  if (!M.rival && rivales.length) M.rival = rivales[0].uid;
+  const deRival = Object.entries(d.propiedad).filter(([, p]) => p.uid === M.rival).map(([pid]) => pid).sort((a, b) => precio(b) - precio(a));
+  const misJug = yo ? yo.plantilla.jugadores || [] : [];
+  const mc = (C.liga && C.liga.ajustes && C.liga.ajustes.mercado) || {};
+  return `<div class="caja"><h3>Subasta · ronda ${d.mercado.ronda || "-"}</h3>
+    <p class="sub">Termina en ${d.mercado.fin_ronda ? restante(d.mercado.fin_ronda) : "-"}. Salida al ${mc.subasta_precio_salida_porcentaje || 85}% del precio; cada puja sube al menos un ${mc.subasta_subida_minima_porcentaje || 5}% (mínimo ${mc.subasta_subida_minima_k || 1}k).
+    Si alguien puja en las últimas ${mc.subasta_prorroga_horas || 24}h, ese jugador se prorroga ${mc.subasta_prorroga_horas || 24}h más.${yo ? ` Tienes ${k(yo.disponible - yo.comprometido)} libres para pujar.` : ""}</p></div>
+    <div class="tarjetas">${d.subastas.map((s) => {
+      const minimo = s.puja ? Math.max(Math.round(s.puja * (1 + (mc.subasta_subida_minima_porcentaje || 5) / 100) * 10) / 10, s.puja + (mc.subasta_subida_minima_k || 1)) : s.salida;
+      const gano = yo && s.pujador === yo.uid;
+      return `<div class="tarjeta ${gano ? "gano" : ""}">${filaJugador(s.pid)}
+        <div class="sub">Salida ${k(s.salida)} · ${s.puja ? `puja ${k(s.puja)} de <b>${esc(s.pujador_nick)}</b>` : "sin pujas"} · quedan ${restante(s.fin)}${s.fin > d.mercado.fin_ronda ? " (prórroga)" : ""}</div>
+        ${yo && !gano ? `<div class="fila"><input class="corto" type="number" step="0.5" min="${minimo}" value="${Math.ceil(minimo)}" data-puja-k="${esc(s.pid)}"><button class="btn" data-pujar="${esc(s.pid)}">Pujar</button></div>` : gano ? `<div class="sub"><b>Vas ganando</b></div>` : ""}</div>`;
+    }).join("") || `<p class="sub">No hay jugadores en subasta.</p>`}</div>
+    ${yo ? `<div class="caja" style="margin-top:14px"><h3>Plantillas rivales</h3>
+      <div class="fila"><select id="selRival">${rivales.map((m) => `<option value="${esc(m.uid)}" ${m.uid === M.rival ? "selected" : ""}>${esc(m.nick)}</option>`).join("")}</select>
+      ${d.primeras_semanas ? `<span class="sub">En las primeras semanas no se pueden pagar cláusulas.</span>` : ""}</div>
+      ${deRival.map((pid) => {
+        const p = d.propiedad[pid];
+        const robable = !d.primeras_semanas && !(p.protegido_hasta > ahora()) && !(p.revancha_uid === yo.uid && p.revancha_hasta > ahora());
+        return `<div class="fila" style="border-bottom:1px solid var(--linea);padding-bottom:8px"><div style="flex:1">${filaJugador(pid, ` · cláusula ${k(p.clausula)}${proteccionTxt(p)}`)}</div>
+          <label class="sub"><input type="checkbox" data-pido="${esc(pid)}"> pedir en oferta</label>
+          ${robable ? `<button class="btn peligro" data-clausula="${esc(pid)}">Pagar cláusula ${k(p.clausula)}</button>` : ""}</div>`;
+      }).join("") || `<p class="sub">No tiene jugadores.</p>`}
+      <h3 style="margin-top:14px">Hacer una oferta a ${esc(nickDe(M.rival))}</h3>
+      <p class="sub">Marca arriba los jugadores que pides y aquí los que das. Dinero: positivo si pagas tú, negativo si paga él.</p>
+      <div class="fila" style="flex-wrap:wrap">${misJug.map((pid) => `<label class="sub"><input type="checkbox" data-doy="${esc(pid)}"> ${esc(nombreJ(pid))}</label>`).join(" ")}</div>
+      <div class="fila"><input type="number" step="0.5" id="ofertaDinero" placeholder="dinero (k)" class="corto"><button class="btn" id="enviarOferta">Enviar oferta</button></div></div>` : ""}
+    <div class="caja" style="margin-top:14px"><h3>Últimos movimientos</h3>
+      ${d.movimientos.filter((m) => m.tipo !== "reparto").slice(0, 40).map((m) => `<div class="sub">${fecha(m.fecha)} · <b>${esc(nombreJ(m.pid))}</b>:
+        ${{ subasta: `${esc(nickDe(m.a))} lo gana en subasta por ${k(m.precio)}`, venta: `${esc(nickDe(m.de))} lo vende rápido por ${k(m.precio)}`,
+          clausula: `${esc(nickDe(m.a))} paga su cláusula (${k(m.precio)}) a ${esc(nickDe(m.de))}`, traspaso: `pasa de ${esc(nickDe(m.de))} a ${esc(nickDe(m.a))}`,
+          intercambio: `intercambio: de ${esc(nickDe(m.de))} a ${esc(nickDe(m.a))}`, expulsion: `queda libre (expulsión de ${esc(nickDe(m.de))})` }[m.tipo] || esc(m.tipo.replace("_", " "))}
+        ${m.anulado ? ` <span class="chip muerto">anulado</span>` : ""}</div>`).join("") || `<p class="sub">Todavía no hay movimientos.</p>`}</div>`;
+}
+
+// ---------------- Chat ----------------
+async function cargarChat() {
+  try {
+    const r = await api("chat?l=" + LIGA + (M.chatDesde ? "&desde=" + encodeURIComponent(M.chatDesde) : ""));
+    if (r.mensajes.length) {
+      M.chat = M.chat.concat(r.mensajes).slice(-200);
+      M.chatDesde = M.chat[M.chat.length - 1].fecha;
+      if (estado.vista === "chat") pintarChat();
+    }
+  } catch (e) { /* sin conexion: se reintenta */ }
+}
+function pintarChat() {
+  const caja = $("#chatCaja");
+  if (!caja) return;
+  const admin = C.yo && C.liga && (C.yo.superadmin || C.liga.admin_uid === C.user.uid || (C.liga.coadmins || []).includes(C.user.uid));
+  caja.innerHTML = M.chat.map((m) => `<div class="msg"><b>${esc(m.nick)}</b> <span class="sub">${fecha(m.fecha)}</span>
+    ${admin ? `<button class="btn sec" style="padding:1px 6px;font-size:11px" data-borrarmsg="${esc(m._id)}">borrar</button>` : ""}<div>${esc(m.texto)}</div></div>`).join("") || `<p class="sub">Todavía no hay mensajes.</p>`;
+  caja.scrollTop = caja.scrollHeight;
+  caja.querySelectorAll("[data-borrarmsg]").forEach((b) => (b.onclick = async () => {
+    if (!confirm("¿Borrar este mensaje? Quedará anotado en el historial.")) return;
+    try { await api("admin", { liga: LIGA, accion: "borrar_mensaje", id: b.dataset.borrarmsg }); M.chat = M.chat.filter((x) => x._id !== b.dataset.borrarmsg); pintarChat(); }
+    catch (e) { aviso(e.message); }
+  }));
+}
+function vistaChat() {
+  return `<div class="chat" id="chatCaja"><p class="sub">Cargando…</p></div>
+    <div class="fila"><input id="chatTexto" maxlength="500" placeholder="Escribe un mensaje" style="flex:1"><button class="btn" id="chatEnviar">Enviar</button></div>`;
+}
+
+// ---------------- enganches ----------------
+async function hacer(ruta, cuerpo, ok) {
+  try { const r = await api(ruta, { liga: LIGA, ...cuerpo }); aviso(ok(r)); await cargar(true); }
+  catch (e) { aviso(e.message); }
+}
+
+window.trasPintarMercado = () => {
+  // Mi equipo
+  const g = $("#guardarConv");
+  if (g) {
+    const actualiza = () => { $("#cuentaConv").textContent = document.querySelectorAll("[data-conv]:checked").length + "/11"; };
+    document.querySelectorAll("[data-conv]").forEach((c) => (c.onchange = actualiza));
+    g.onclick = () => {
+      const conv = [...document.querySelectorAll("[data-conv]:checked")].map((c) => c.dataset.conv);
+      if (conv.length > 11) return aviso("Como mucho 11 convocados");
+      hacer("convocar", { convocados: conv }, () => "Convocados guardados");
+    };
+  }
+  document.querySelectorAll("[data-vender]").forEach((b) => (b.onclick = () => {
+    const pid = b.dataset.vender;
+    if (confirm(`¿Vender a ${nombreJ(pid)} por el 80% de su precio? Quedará libre y saldrá en alguna subasta.`)) hacer("vender", { pid }, (r) => `Vendido por ${k(r.cobro)}`);
+  }));
+  document.querySelectorAll("[data-blindar]").forEach((b) => (b.onclick = () => {
+    const pid = b.dataset.blindar;
+    const v = Number(document.querySelector(`[data-blinda-k="${CSS.escape(pid)}"]`).value);
+    if (!(v > 0)) return aviso("Escribe cuánto quieres invertir");
+    if (confirm(`¿Invertir ${v}k en blindar a ${nombreJ(pid)}?`)) hacer("blindar", { pid, k: v }, (r) => `Cláusula nueva: ${k(r.clausula)}`);
+  }));
+  document.querySelectorAll("[data-oferta]").forEach((b) => (b.onclick = () => {
+    const txt = { aceptar: "¿Aceptar la oferta?", rechazar: "¿Rechazar la oferta?", cancelar: "¿Cancelar tu oferta?" }[b.dataset.resp];
+    if (confirm(txt)) hacer("oferta", { id: b.dataset.oferta, respuesta: b.dataset.resp }, () => "Hecho");
+  }));
+  // Mercado
+  document.querySelectorAll("[data-pujar]").forEach((b) => (b.onclick = () => {
+    const pid = b.dataset.pujar;
+    const v = Number(document.querySelector(`[data-puja-k="${CSS.escape(pid)}"]`).value);
+    hacer("pujar", { pid, cantidad: v }, (r) => (r.prorroga ? "Puja hecha. Se prorroga 24h" : "Puja hecha"));
+  }));
+  document.querySelectorAll("[data-clausula]").forEach((b) => (b.onclick = () => {
+    const pid = b.dataset.clausula;
+    const p = M.datos.propiedad[pid];
+    if (confirm(`¿Pagar la cláusula de ${nombreJ(pid)}: ${k(p.clausula)}? El jugador pasará a ser tuyo ya.`)) hacer("clausula", { pid }, (r) => `Fichado por ${k(r.precio)}`);
+  }));
+  const sr = $("#selRival"); if (sr) sr.onchange = () => { M.rival = sr.value; window.pintar(); };
+  const eo = $("#enviarOferta");
+  if (eo) eo.onclick = () => {
+    const doy = [...document.querySelectorAll("[data-doy]:checked")].map((c) => c.dataset.doy);
+    const pido = [...document.querySelectorAll("[data-pido]:checked")].map((c) => c.dataset.pido);
+    const dinero = Number($("#ofertaDinero").value) || 0;
+    if (!doy.length && !pido.length) return aviso("Marca algún jugador");
+    if (confirm(`¿Enviar la oferta a ${nickDe(M.rival)}?`)) hacer("ofertar", { para: M.rival, doy, pido, dinero }, () => "Oferta enviada");
+  };
+  // Chat
+  const ce = $("#chatEnviar");
+  if (ce) {
+    pintarChat();
+    if (!M.chatTimer) { cargarChat(); M.chatTimer = setInterval(() => { if (estado.vista === "chat" && !document.hidden) cargarChat(); }, 15000); }
+    const enviar = async () => {
+      const t = $("#chatTexto");
+      if (!t.value.trim()) return;
+      try { await api("chat", { liga: LIGA, texto: t.value }); t.value = ""; await cargarChat(); } catch (e) { aviso(e.message); }
+    };
+    ce.onclick = enviar;
+    $("#chatTexto").onkeydown = (e) => { if (e.key === "Enter") enviar(); };
+  }
+};
+
+// los partidos hacen falta para saber quien ha jugado ya esta jornada
+fetch("datos/partidos.json?v=" + Date.now()).then((r) => (r.ok ? r.json() : {})).then((p) => { window.D.partidos = p; });
+
+window.VISTAS = Object.assign(window.VISTAS || {}, { mi_equipo: vistaMiEquipo, mercado: vistaMercado, chat: vistaChat });

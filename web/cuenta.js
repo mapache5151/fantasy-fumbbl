@@ -11,21 +11,21 @@ const app = initializeApp({
   appId: "1:613206493240:web:76764445bf3ec3f5ea3ecd",
 });
 const auth = getAuth(app);
-const LIGA = "fumbowl";
-const C = { user: null, yo: null, liga: null, miembros: [], historial: [], cargando: false };
+export const LIGA = "fumbowl";
+export const C = { user: null, yo: null, liga: null, miembros: [], historial: [], cargando: false };
 
-const $ = (s) => document.querySelector(s);
-const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const fecha = (iso) => (iso ? new Date(iso).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" }) : "");
+export const $ = (s) => document.querySelector(s);
+export const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+export const fecha = (iso) => (iso ? new Date(iso).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" }) : "");
 
-function aviso(txt) {
+export function aviso(txt) {
   const d = document.createElement("div");
   d.className = "mensaje"; d.textContent = txt;
   document.body.appendChild(d);
   setTimeout(() => d.remove(), 4000);
 }
 
-async function api(ruta, cuerpo) {
+export async function api(ruta, cuerpo) {
   const h = {};
   if (C.user) h.authorization = "Bearer " + (await C.user.getIdToken());
   const r = await fetch("/api/" + ruta, cuerpo ? { method: "POST", headers: { ...h, "content-type": "application/json" }, body: JSON.stringify(cuerpo) } : { headers: h });
@@ -35,11 +35,11 @@ async function api(ruta, cuerpo) {
 }
 
 // ---------- estado de la cuenta ----------
-const miMiembro = () => C.user && C.miembros.find((m) => m.uid === C.user.uid);
+export const miMiembro = () => C.user && C.miembros.find((m) => m.uid === C.user.uid);
 const soyAdmin = () => !!(C.yo && C.liga && (C.yo.superadmin || C.liga.admin_uid === C.user.uid || (C.liga.coadmins || []).includes(C.user.uid)));
 const soyAdminPrincipal = () => !!(C.yo && C.liga && (C.yo.superadmin || C.liga.admin_uid === C.user.uid));
 
-async function recargarLiga() {
+export async function recargarLiga() {
   try {
     const j = await api("liga?l=" + LIGA);
     C.liga = j.liga; C.miembros = j.miembros; C.historial = j.historial;
@@ -52,6 +52,7 @@ async function recargarTodo() {
   pintarCabecera();
   ponerPestanas();
   if (C.user && C.yo && !C.yo.nick) pedirNick();
+  if (C.yo && C.yo.nick) estado.manager = null;   // que Plantillas muestre la propia al entrar
   window.pintar();
 }
 
@@ -94,7 +95,10 @@ function pedirNick() {
 // ---------- pestañas nuevas ----------
 function ponerPestanas() {
   const nav = $("#pestanas");
-  const quiero = [["mi_liga", "Mi liga"], ["historial", "Historial"]];
+  const quiero = [];
+  const mm = miMiembro();
+  if (mm && mm.estado === "aprobado") quiero.push(["mi_equipo", "Mi equipo"], ["mercado", "Mercado"], ["chat", "Chat"]);
+  quiero.push(["mi_liga", "Mi liga"], ["historial", "Historial"]);
   if (soyAdmin() || (C.yo && C.yo.superadmin)) quiero.push(["admin", "Admin"]);
   nav.querySelectorAll("button[data-extra]").forEach((b) => b.remove());
   for (const [v, t] of quiero) {
@@ -214,6 +218,7 @@ async function accionAdmin(acc, uid) {
 
 // enganches despues de pintar cada vista
 window.trasPintar = () => {
+  if (window.trasPintarMercado) window.trasPintarMercado();
   const n = $("#abrirNick"); if (n) n.onclick = pedirNick;
   const cl = $("#crearLiga");
   if (cl) cl.onclick = async () => {
@@ -247,6 +252,7 @@ window.trasPintar = () => {
   };
 };
 
-window.VISTAS = { mi_liga: vistaMiLiga, historial: vistaHistorial, admin: vistaAdmin };
+window.miNick = () => (C.yo && C.yo.nick) || null;
+window.VISTAS = Object.assign(window.VISTAS || {}, { mi_liga: vistaMiLiga, historial: vistaHistorial, admin: vistaAdmin });
 
 onAuthStateChanged(auth, async (u) => { C.user = u; await recargarTodo(); });

@@ -1,5 +1,6 @@
 // FUMBBL Fantasy - web de consulta (fase 1). Lee los JSON que genera el importador.
 const D = {};
+window.D = D;
 const $ = (s) => document.querySelector(s);
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (v, d = 1) => (v === null || v === undefined ? "–" : Number(v).toLocaleString("es-ES", { maximumFractionDigits: d }));
@@ -28,6 +29,14 @@ function duenos() {
   return m;
 }
 
+// atributos y habilidades de un jugador (MA ST AG PA AV + habilidades)
+function statsJugador(j) {
+  if (!j || j.ma === undefined) return "";
+  const t = (v, mas) => (v === null || v === undefined || v === 0 ? "-" : v + (mas ? "+" : ""));
+  return `<div class="stats"><b>MA</b> ${t(j.ma)} <b>ST</b> ${t(j.st)} <b>AG</b> ${t(j.ag, 1)} <b>PA</b> ${t(j.pa, 1)} <b>AV</b> ${t(j.av, 1)}${(j.habilidades || []).length ? " · " + esc(j.habilidades.join(", ")) : ""}</div>`;
+}
+window.statsJugador = statsJugador;
+
 function chipEstado(j) {
   return j && j.estado && j.estado !== "activo" ? ` <span class="chip ${j.estado}">${esc(j.estado)}</span>` : "";
 }
@@ -50,7 +59,8 @@ function vistaClasificacion() {
 function vistaJornadas() {
   const js = D.clas.jornadas || [];
   if (!js.length) return `<div class="aviso">Aún no hay jornadas.</div>`;
-  if (estado.jornada === null) estado.jornada = String(js[js.length - 1].n);
+  // por defecto, la primera jornada que aun no ha terminado (si todas han terminado, la ultima)
+  if (estado.jornada === null) estado.jornada = String((js.find((x) => !x.cerrada) || js[js.length - 1]).n);
   const j = js.find((x) => String(x.n) === estado.jornada) || js[js.length - 1];
   const r = String(j.n);
   const filas = (D.clas.managers || []).map((t) => ({ t, p: t.por_jornada[r], i: t.ingresos[r] }))
@@ -66,7 +76,8 @@ function vistaJornadas() {
 function vistaPlantillas() {
   const ms = D.clas.managers || [];
   if (!ms.length) return `<div class="aviso">Todavía no se ha hecho el reparto de jugadores.</div>`;
-  if (!estado.manager || !ms.find((t) => t.nombre === estado.manager)) estado.manager = ms[0].nombre;
+  // por defecto, la plantilla propia (si has entrado y estas en la liga)
+  if (!estado.manager || !ms.find((t) => t.nombre === estado.manager)) estado.manager = (window.miNick && ms.find((t) => t.nombre === window.miNick()) ? window.miNick() : ms[0].nombre);
   const t = ms.find((x) => x.nombre === estado.manager);
   const js = (D.clas.jornadas || []).map((x) => String(x.n));
   const filas = t.jugadores.map((pid) => {
@@ -79,7 +90,7 @@ function vistaPlantillas() {
     <span class="sub">${t.puesto}º · ${num(t.total)} puntos · saldo ${k(t.saldo)} · plantilla ${k(t.valor_plantilla)}</span></div>
     <div class="scroll"><table class="tabla"><thead><tr><th>Jugador</th><th class="ocultar-movil">Equipo</th><th class="num ocultar-movil">Precio</th>
     ${js.map((r) => `<th class="num">J${r}</th>`).join("")}<th class="num">Total</th></tr></thead><tbody>
-    ${filas.map((f) => `<tr><td><b>${esc(f.j.nombre)}</b>${chipEstado(f.j)}<div class="sub">${esc(f.j.posicion || "")}</div></td>
+    ${filas.map((f) => `<tr><td><b>${esc(f.j.nombre)}</b>${chipEstado(f.j)}<div class="sub">${esc(f.j.posicion || "")}</div>${statsJugador(f.j)}</td>
       <td class="ocultar-movil">${esc(f.j.equipo_nombre || "")}<div class="sub">${esc(f.j.division || "")}</div></td>
       <td class="num ocultar-movil">${k((f.j.coste || 0) / 1000)}</td>
       ${js.map((r) => `<td class="num ${(f.p[r] || 0) < 0 ? "neg" : ""}">${f.p[r] === undefined ? "–" : num(f.p[r])}</td>`).join("")}
@@ -107,7 +118,7 @@ function vistaJugadores() {
     <select id="selOrden">${Object.entries(ORDEN).map(([c, o]) => `<option value="${c}" ${c === estado.orden ? "selected" : ""}>Ordenar: ${o[0]}</option>`).join("")}</select></div>
     <div class="scroll"><table class="tabla"><thead><tr>${th("nombre")}${th("equipo", "ocultar-movil")}${th("tot", "num")}
     ${th("media", "num ocultar-movil")}${th("precio", "num ocultar-movil")}${th("dueno")}</tr></thead><tbody>
-    ${lista.map((x) => `<tr><td><b>${esc(x.j.nombre)}</b>${chipEstado(x.j)}<div class="sub">${esc(x.j.posicion || "")}</div></td>
+    ${lista.map((x) => `<tr><td><b>${esc(x.j.nombre)}</b>${chipEstado(x.j)}<div class="sub">${esc(x.j.posicion || "")} · ${esc(x.j.raza || "")}</div>${statsJugador(x.j)}</td>
       <td class="ocultar-movil">${esc(x.j.equipo_nombre || "")}<div class="sub">${esc(x.j.division || "")}</div></td>
       <td class="num"><b>${num(x.tot)}</b></td><td class="num ocultar-movil">${x.pj ? num(x.tot / x.pj) : "–"}</td>
       <td class="num ocultar-movil">${k((x.j.coste || 0) / 1000)}</td><td>${x.dueno ? esc(x.dueno) : (x.j.tipo === "Regular" || x.j.tipo === "Big Guy" ? '<span class="sub">libre</span>' : '<span class="sub">no fichable</span>')}</td></tr>`).join("")}

@@ -154,8 +154,11 @@ def _turnovers(rep, equipo_de, id_local):
                 cand = pase["lanza"]
             elif rid == "injury" and r.get("skipInjuryParts") != "EVERYTHING_BUT_CAS":
                 d = r.get("defenderId")
+                a = r.get("attackerId")
                 if mueve(d) and r.get("injuryType") in ("block", "dropDodge", "dropGfi", "dropLeap", "dropJump"):
-                    cand = d
+                    # se excluye el Salvajismo Animal (un compañero le pega): no es caida propia
+                    if r.get("injuryType") != "block" or not a or a == d or not mueve(a):
+                        cand = d
             elif rid == "referee" and r.get("foulingPlayerBanned"):
                 baneo = True
             elif rid == "turnEnd":
@@ -189,7 +192,11 @@ def leer_partido(rep, R):
             extra = len(set(j.get("skillArray") or []) - set(pp.get("skillArray") or []))
             jugadores[pid] = {"nombre": j.get("playerName"), "equipo": eq["teamId"], "equipo_nombre": eq.get("teamName"),
                               "raza": eq.get("race"), "posicion": pp.get("positionName"), "tipo": j.get("playerType"),
-                              "coste": (pp.get("cost") or 0) + extra * COSTE_SUBIDA, "subidas": extra}
+                              "coste": (pp.get("cost") or 0) + extra * COSTE_SUBIDA, "subidas": extra,
+                              "ma": j.get("movement"), "st": j.get("strength"), "ag": j.get("agility"),
+                              "pa": j.get("passing"), "av": j.get("armour"),
+                              "habilidades": list(j.get("skillArray") or []),
+                              "lesiones": list(j.get("lastingInjuries") or [])}
     _repartir_coste_parejas(jugadores)
     detalle = {}
 

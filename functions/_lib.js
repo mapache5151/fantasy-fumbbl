@@ -91,7 +91,7 @@ function deFs(v) {
   return null;
 }
 const campos = (obj) => Object.fromEntries(Object.entries(obj).map(([k, x]) => [k, aFs(x)]));
-const doc = (d) => (d && d.fields ? Object.assign(deFs({ mapValue: { fields: d.fields } }), { _id: d.name.split("/").pop() }) : null);
+const doc = (d) => (d && d.name ? Object.assign(deFs({ mapValue: { fields: d.fields || {} } }), { _id: d.name.split("/").pop(), _ut: d.updateTime }) : null);
 
 async function fs(env, metodo, url, cuerpo) {
   const r = await fetch(url, { method: metodo, headers: { authorization: `Bearer ${await tokenServicio(env)}`, "content-type": "application/json" },
@@ -122,13 +122,27 @@ export const db = {
   // op: {poner: ruta, datos, soloSiNoExiste?} | {cambiar: ruta, datos} (merge de campos) | {borrar: ruta}
   async lote(env, ops) {
     const writes = ops.map((o) => {
-      if (o.borrar) return { delete: `${NOMBRE}/${o.borrar}` };
+      if (o.borrar) return o.version ? { delete: `${NOMBRE}/${o.borrar}`, currentDocument: { updateTime: o.version } } : { delete: `${NOMBRE}/${o.borrar}` };
       const w = { update: { name: `${NOMBRE}/${o.poner || o.cambiar}`, fields: campos(o.datos) } };
-      if (o.cambiar) { w.updateMask = { fieldPaths: Object.keys(o.datos).map((k) => "`" + k.replace(/`/g, "\\`") + "`") }; w.currentDocument = { exists: true }; }
+      if (o.version) w.currentDocument = { updateTime: o.version };
+      if (o.cambiar && !o.version) { w.updateMask = { fieldPaths: Object.keys(o.datos).map((k) => "`" + k.replace(/`/g, "\\`") + "`") }; w.currentDocument = { exists: true }; }
+      if (o.cambiar && o.version) w.updateMask = { fieldPaths: Object.keys(o.datos).map((k) => "`" + k.replace(/`/g, "\\`") + "`") };
       if (o.soloSiNoExiste) w.currentDocument = { exists: false };
       return w;
     });
     for (let i = 0; i < writes.length; i += 450) await fs(env, "POST", `${BASE}:commit`, { writes: writes.slice(i, i + 450) });
+  },
+  // consulta: coleccion (ruta relativa a un padre), filtros [[campo, op, valor]], orden [campo, "DESCENDING"|"ASCENDING"], limite
+  async consulta(env, padre, coleccion, { filtros = [], orden = null, limite = 0 } = {}) {
+    const q = { from: [{ collectionId: coleccion }] };
+    const OPS = { "==": "EQUAL", ">": "GREATER_THAN", ">=": "GREATER_THAN_OR_EQUAL", "<": "LESS_THAN", "<=": "LESS_THAN_OR_EQUAL" };
+    const fs1 = filtros.map(([c, op, v]) => ({ fieldFilter: { field: { fieldPath: c }, op: OPS[op], value: aFs(v) } }));
+    if (fs1.length === 1) q.where = fs1[0];
+    else if (fs1.length > 1) q.where = { compositeFilter: { op: "AND", filters: fs1 } };
+    if (orden) q.orderBy = [{ field: { fieldPath: orden[0] }, direction: orden[1] || "ASCENDING" }];
+    if (limite) q.limit = limite;
+    const j = await fs(env, "POST", `${BASE}${padre ? "/" + padre : ""}:runQuery`, { structuredQuery: q });
+    return (j || []).filter((x) => x.document).map((x) => doc(x.document));
   },
   nuevoId() { return crypto.randomUUID().replace(/-/g, "").slice(0, 20); },
 };

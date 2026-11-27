@@ -1,6 +1,7 @@
 // API del fantasy: /api/<accion>. Todas las escrituras pasan por aqui (la base de datos no deja escribir desde el navegador).
 import { json, Fallo, usuario, db, estatico, ahoraIso } from "../_lib.js";
 import reglasBase from "../../reglas_fantasy.json";
+import { datosServidor, mantenimiento, convocar, pujar, venderRapido, blindar, pagarClausula, ofertar, responderOferta, verMercado, verChat, escribirChat } from "../_mercado.js";
 
 const FICHABLES = new Set(["Regular", "Big Guy"]);
 const NICK_OK = /^[A-Za-z0-9_.\-]{2,30}$/;
@@ -14,6 +15,13 @@ export async function onRequest(context) {
       if (accion === "liga") return json(await verLiga(env, url.searchParams.get("l") || "fumbowl"));
       if (accion === "yo") return json(await yo(env, await usuario(request)));
       if (accion === "exportar") return json(await exportar(env, url.searchParams.get("l") || "fumbowl"));
+      if (accion === "mercado") {
+        let u = null;
+        try { u = await usuario(request); } catch (e) { u = null; }
+        return json(await verMercado(context, u, url.searchParams.get("l") || "fumbowl"));
+      }
+      if (accion === "chat") { await usuario(request); return json(await verChat(context, url.searchParams.get("l") || "fumbowl", url.searchParams.get("desde"))); }
+      if (accion === "mantenimiento") return json(await mantenimiento(context, url.searchParams.get("l") || "fumbowl"));
       throw new Fallo("No existe", 404);
     }
     if (request.method !== "POST") throw new Fallo("Método no permitido", 405);
@@ -23,6 +31,15 @@ export async function onRequest(context) {
     if (accion === "solicitar") return json(await solicitar(context, u, b));
     if (accion === "admin") return json(await admin(context, u, b));
     if (accion === "superadmin") return json(await superadmin(context, u, b));
+    b.liga = String(b.liga || "fumbowl");
+    if (accion === "convocar") return json(await convocar(context, u, b));
+    if (accion === "pujar") return json(await pujar(context, u, b));
+    if (accion === "vender") return json(await venderRapido(context, u, b));
+    if (accion === "blindar") return json(await blindar(context, u, b));
+    if (accion === "clausula") return json(await pagarClausula(context, u, b));
+    if (accion === "ofertar") return json(await ofertar(context, u, b));
+    if (accion === "oferta") return json(await responderOferta(context, u, b));
+    if (accion === "chat") return json(await escribirChat(context, u, b));
     throw new Fallo("No existe", 404);
   } catch (e) {
     return json({ error: e instanceof Fallo ? e.message : "Error inesperado: " + e.message }, e.status || 500);
@@ -69,17 +86,18 @@ async function cargarLiga(env, lid) {
 
 async function verLiga(env, lid) {
   const liga = await cargarLiga(env, lid);
-  const [miembros, historial] = await Promise.all([db.lista(env, `ligas/${lid}/miembros`), db.lista(env, `ligas/${lid}/historial`)]);
-  historial.sort((a, b) => (a.fecha < b.fecha ? 1 : -1));
-  return { liga, miembros, historial: historial.slice(0, 200) };
+  const [miembros, historial] = await Promise.all([db.lista(env, `ligas/${lid}/miembros`),
+    db.consulta(env, `ligas/${lid}`, "historial", { orden: ["fecha", "DESCENDING"], limite: 200 })]);
+  return { liga, miembros, historial };
 }
 
 // lo que necesita la importacion diaria del PC para calcular la clasificacion
 async function exportar(env, lid) {
   const liga = await cargarLiga(env, lid);
-  const [miembros, plantillas, movimientos] = await Promise.all([
-    db.lista(env, `ligas/${lid}/miembros`), db.lista(env, `ligas/${lid}/plantillas`), db.lista(env, `ligas/${lid}/movimientos`)]);
-  return { cierres: liga.cierres || {}, ajustes: liga.ajustes, miembros, plantillas, movimientos };
+  const [miembros, plantillas, movimientos, alineaciones] = await Promise.all([
+    db.lista(env, `ligas/${lid}/miembros`), db.lista(env, `ligas/${lid}/plantillas`), db.lista(env, `ligas/${lid}/movimientos`),
+    db.lista(env, `ligas/${lid}/alineaciones`)]);
+  return { cierres: liga.cierres || {}, ajustes: liga.ajustes, miembros, plantillas, movimientos, alineaciones };
 }
 
 // ---------------- historial ----------------
@@ -115,13 +133,7 @@ async function solicitar(context, u, b) {
 
 // equipos de la liga (sacados de los partidos importados): id -> {nombre, entrenador}
 async function equiposLiga(context) {
-  const partidos = (await estatico(context, "partidos")) || {};
-  const out = {};
-  for (const p of Object.values(partidos)) for (const lado of ["local", "visitante"]) {
-    const e = p[lado];
-    if (e && e.id) out[String(e.id)] = { nombre: e.nombre, entrenador: e.entrenador };
-  }
-  return out;
+  return (await datosServidor(context)).equipos;
 }
 
 // ---------------- acciones de admin ----------------
@@ -239,6 +251,12 @@ async function admin(context, u, b) {
       apunte(lid, u, nick, rol, "cambió el ajuste " + ruta.join("."), `de ${JSON.stringify(antes)} a ${JSON.stringify(valor)}`)]);
     return { ok: true };
   }
+  if (a === "borrar_mensaje") {
+    const msg = await db.leer(env, `ligas/${lid}/chat/${b.id}`);
+    if (!msg) throw new Fallo("Ese mensaje ya no existe");
+    await db.lote(env, [{ borrar: `ligas/${lid}/chat/${b.id}` }, apunte(lid, u, nick, rol, "borró un mensaje de " + msg.nick + " en el chat", msg.texto.slice(0, 120))]);
+    return { ok: true };
+  }
   if (a === "nick") {
     if (!sup) throw new Fallo("Solo el superadmin puede cambiar nicks", 403);
     return cambiarNick(env, lid, u, nick, b.uid, b.nick);
@@ -271,7 +289,7 @@ async function cambiarNick(env, lid, u, nickSuper, uid, nuevo) {
 async function repartir(context, lid, liga, m) {
   const { env } = context;
   const aj = liga.ajustes || reglasBase;
-  const jugadores = (await estatico(context, "jugadores")) || {};
+  const jugadores = (await datosServidor(context)).J;
   const [miembros, propiedad, plantillas] = await Promise.all([
     db.lista(env, `ligas/${lid}/miembros`), db.lista(env, `ligas/${lid}/propiedad`), db.lista(env, `ligas/${lid}/plantillas`)]);
   const ocupados = new Set(propiedad.map((x) => x._id));
@@ -320,9 +338,12 @@ async function repartir(context, lid, liga, m) {
   const ops = [
     { cambiar: `ligas/${lid}/miembros/${m.uid}`, datos: { estado: "aprobado", saldo, saldo_inicial: presupuesto, coste_reparto: total, jornada_alta: jornadaAlta, alta: fecha } },
     { poner: `ligas/${lid}/plantillas/${m.uid}`, datos: { jugadores: pids, convocados: pids.slice(0, 11) } },
+    { poner: `ligas/${lid}/alineaciones/${db.nuevoId()}`, datos: { uid: m.uid, convocados: pids.slice(0, 11), fecha } },
   ];
   for (const pid of pids) {
-    ops.push({ poner: `ligas/${lid}/propiedad/${pid}`, datos: { uid: m.uid, desde: fecha }, soloSiNoExiste: true });
+    const protDias = Number((aj.managers || {}).nuevo_proteccion_dias || 0);
+    ops.push({ poner: `ligas/${lid}/propiedad/${pid}`, datos: { uid: m.uid, desde: fecha, blindaje: 0,
+      protegido_hasta: protDias ? new Date(Date.now() + protDias * 86400e3).toISOString() : null }, soloSiNoExiste: true });
     ops.push({ poner: `ligas/${lid}/movimientos/${db.nuevoId()}`, datos: { pid, de: null, a: m.uid, tipo: "reparto", precio: coste(pid), fecha } });
   }
   return { ops, jugadores: pids, coste: total, presupuesto, saldo, jornada_alta: jornadaAlta };

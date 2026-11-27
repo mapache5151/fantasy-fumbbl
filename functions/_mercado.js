@@ -1,0 +1,452 @@
+// Mercado del fantasy: convocados, subasta, venta rapida, blindaje, clausulas, ofertas (traspasos e intercambios),
+// anulaciones por muerte y chat. Todo el dinero va en k.
+import { Fallo, db, estatico, ahoraIso } from "./_lib.js";
+
+const FICHABLES = new Set(["Regular", "Big Guy"]);
+const DIA = 86400e3;
+const r1 = (x) => Math.round(x * 10) / 10;
+const sumarDias = (iso, d) => new Date(new Date(iso).getTime() + d * DIA).toISOString();
+
+// fecha de FUMBBL (hora de Madrid, "2026-10-27T22:24") -> ISO UTC
+export function utcDeMadrid(f) {
+  if (!f) return "";
+  const [d, h] = String(f).slice(0, 16).split("T");
+  const [Y, M, D] = d.split("-").map(Number);
+  const [hh, mm] = (h || "00:00").split(":").map(Number);
+  // desfase de Madrid ese dia (1 en invierno, 2 en verano)
+  const guess = Date.UTC(Y, M - 1, D, hh, mm);
+  const madrid = new Date(guess).toLocaleString("sv-SE", { timeZone: "Europe/Madrid" });
+  const off = (Date.parse(madrid.replace(" ", "T") + "Z") - guess) / 3600e3;
+  return new Date(guess - off * 3600e3).toISOString();
+}
+
+// ---------------- contexto de una liga ----------------
+// datos del servidor (resumen que genera la importacion) cacheados durante la peticion
+export async function datosServidor(context) {
+  if (context._srv) return context._srv;
+  const s = (await estatico(context, "servidor")) || { jug: {}, muertes: {}, jugados: {}, equipos: {} };
+  const J = {};
+  for (const [pid, v] of Object.entries(s.jug || {})) J[pid] = { coste: v[0] * 1000, tipo: v[1], estado: v[2], equipo: v[3], nombre: v[4], equipo_nombre: v[5] };
+  context._srv = { J, muertes: s.muertes || {}, jugados: s.jugados || {}, equipos: s.equipos || {} };
+  return context._srv;
+}
+
+export async function contexto(context, lid) {
+  const { env } = context;
+  if (context._ctx && context._ctx[lid]) { context._ctx[lid].liga = await db.leer(env, `ligas/${lid}`); return context._ctx[lid]; }
+  const [liga, srv, clas] = await Promise.all([db.leer(env, `ligas/${lid}`), datosServidor(context), context._clas || estatico(context, "clasificacion")]);
+  context._clas = clas;
+  if (!liga) throw new Fallo("Esa liga no existe", 404);
+  const ingresos = {};
+  for (const m of (clas && clas.origen === "web" && clas.managers) || []) ingresos[m.nombre] = Object.values(m.ingresos || {}).reduce((a, b) => a + b, 0);
+  const X = { env, context, lid, liga, J: srv.J, muertes: srv.muertes, jugados: srv.jugados, clas: clas || {}, ingresos, aj: liga.ajustes || {} };
+  X.precio = (pid) => r1(((X.J[pid] && X.J[pid].coste) || 0) / 1000);
+  X.fichable = (pid) => X.J[pid] && FICHABLES.has(X.J[pid].tipo) && X.J[pid].estado === "activo";
+  context._ctx = Object.assign(context._ctx || {}, { [lid]: X });
+  return X;
+}
+
+const ruta = (X, r) => `ligas/${X.lid}/${r}`;
+
+export function disponible(X, m) { return r1((m.saldo || 0) + (X.ingresos[m.nick] || 0)); }
+
+async function miembroActivo(X, uid) {
+  const m = await db.leer(X.env, ruta(X, `miembros/${uid}`));
+  if (!m || m.estado !== "aprobado") throw new Fallo("No estás dentro de esta liga", 403);
+  return m;
+}
+
+function jornadaActual(X) {
+  const cierres = X.liga.cierres || {};
+  const js = (X.clas.jornadas || []).filter((j) => !(j.cerrada || cierres[j.n]));
+  return js.length ? js[0].n : null;
+}
+
+function inicioTemporada(X) { return X.liga.inicio_temporada || X.liga.creada; }
+function enPrimerasSemanas(X) {
+  const dias = Number((X.aj.clausulas || {}).dias_sin_clausulas_al_inicio ?? 14);
+  return Date.now() < new Date(inicioTemporada(X)).getTime() + dias * DIA;
+}
+
+const protegido = (p) => p && p.protegido_hasta && p.protegido_hasta > ahoraIso();
+const sinRevancha = (p) => p && p.revancha_hasta && p.revancha_hasta > ahoraIso();
+export function precioClausula(X, pid, p) {
+  const c = X.aj.clausulas || {};
+  return r1(X.precio(pid) * Number(c.multiplicador_precio || 1.5) + Number((p && p.blindaje) || 0));
+}
+
+// limites de plantilla: como mucho N del mismo equipo de FUMBBL y M de tu propio equipo
+export function comprobarLimites(X, m, actuales, entran) {
+  const p = X.aj.plantilla || {};
+  const maxEq = Number(p.maximo_mismo_equipo || 3);
+  const maxPropio = m.participa ? Number(p.maximo_de_tu_propio_equipo || 0) : Infinity;
+  const cuenta = {};
+  for (const pid of [...actuales, ...entran]) { const e = X.J[pid] && String(X.J[pid].equipo); if (e) cuenta[e] = (cuenta[e] || 0) + 1; }
+  for (const pid of entran) {
+    const e = X.J[pid] && String(X.J[pid].equipo);
+    if (!e) continue;
+    if (cuenta[e] > maxEq) return `No puedes tener más de ${maxEq} jugadores de ${X.J[pid].equipo_nombre}`;
+    if (m.participa && e === String(m.equipo_fumbbl) && cuenta[e] > maxPropio) return maxPropio ? `No puedes tener más de ${maxPropio} jugadores de tu propio equipo` : "No puedes fichar jugadores de tu propio equipo";
+  }
+  return null;
+}
+
+function mov(X, datos) { return { poner: ruta(X, `movimientos/${db.nuevoId()}`), datos: { fecha: ahoraIso(), ...datos } }; }
+
+// alineacion: se guarda cada cambio con su fecha (la importacion mira la que habia a la hora de cada partido)
+function alineacion(X, uid, convocados) {
+  return { poner: ruta(X, `alineaciones/${db.nuevoId()}`), datos: { uid, convocados, fecha: ahoraIso() } };
+}
+
+// ---------------- mantenimiento: muertes, anulaciones, cierre de subastas, nueva ronda ----------------
+export async function mantenimiento(context, lid) {
+  const X = await contexto(context, lid);
+  const { env } = X;
+  const [propiedad, plantillas, miembros, subastas] = await Promise.all([
+    db.lista(env, ruta(X, "propiedad")), db.lista(env, ruta(X, "plantillas")), db.lista(env, ruta(X, "miembros")), db.lista(env, ruta(X, "subastas"))]);
+  const M = Object.fromEntries(miembros.map((m) => [m.uid, m]));
+  const PL = Object.fromEntries(plantillas.map((p) => [p._id, p]));
+  const saldo = {};   // cambios de saldo por uid
+  const suma = (uid, k) => { if (uid && M[uid]) saldo[uid] = r1((saldo[uid] || 0) + k); };
+  const ops = [];
+  const fuera = new Set();   // jugadores que salen de plantilla
+  const informe = [];
+
+  // 1) muertos, despedidos y retirados: salen sin devolver dinero; se anulan las operaciones posteriores a la muerte
+  const bajas = propiedad.filter((p) => X.J[p._id] && X.J[p._id].estado !== "activo");
+  if (bajas.length) {
+    const movs = await db.lista(env, ruta(X, "movimientos"));
+    for (const p of bajas) {
+      const j = X.J[p._id];
+      const muerte = X.muertes[p._id] || null;
+      if (muerte) {
+        for (const mv of movs.filter((x) => x.pid === p._id && !x.anulado && x.fecha > muerte)) {
+          if (mv.tipo === "subasta" || mv.tipo === "reparto") suma(mv.a, mv.precio || 0);
+          else if (mv.tipo === "venta") suma(mv.de, -(mv.precio || 0));
+          else if (mv.tipo === "clausula" || mv.tipo === "traspaso" || mv.tipo === "intercambio") { suma(mv.a, mv.precio || 0); suma(mv.de, -(mv.recibido ?? mv.precio ?? 0)); }
+          ops.push({ cambiar: ruta(X, `movimientos/${mv._id}`), datos: { anulado: true, anulado_por: "muerte" } });
+          informe.push(`anulada ${mv.tipo} de ${j.nombre}`);
+        }
+      }
+      fuera.add(p._id);
+      ops.push({ borrar: ruta(X, `propiedad/${p._id}`) });
+      ops.push(mov(X, { pid: p._id, de: p.uid, a: null, tipo: "baja_" + j.estado, precio: 0 }));
+    }
+  }
+  // jugadores muertos en una subasta abierta: se cancela
+  for (const s of subastas) if (X.J[s._id] && X.J[s._id].estado !== "activo") { ops.push({ borrar: ruta(X, `subastas/${s._id}`) }); s._fuera = true; }
+
+  // 2) subastas terminadas
+  const ahora = ahoraIso();
+  const comprometido = {};
+  for (const s of subastas) if (!s._fuera && s.pujador && s.fin > ahora) comprometido[s.pujador] = (comprometido[s.pujador] || 0) + s.puja;
+  for (const s of subastas.filter((x) => !x._fuera && x.fin <= ahora)) {
+    ops.push({ borrar: ruta(X, `subastas/${s._id}`), version: s._ut });
+    const g = s.pujador && M[s.pujador];
+    const plG = g && (PL[g.uid] || { jugadores: [] });
+    if (g && g.estado === "aprobado" && disponible(X, g) + (saldo[g.uid] || 0) - (comprometido[g.uid] || 0) >= s.puja && !propiedad.find((p) => p._id === s._id)
+        && !comprobarLimites(X, g, plG.jugadores || [], [s._id])) {
+      suma(g.uid, -s.puja);
+      ops.push({ poner: ruta(X, `propiedad/${s._id}`), datos: { uid: g.uid, desde: ahora }, soloSiNoExiste: true });
+      ops.push(mov(X, { pid: s._id, de: null, a: g.uid, tipo: "subasta", precio: s.puja }));
+      const pl = PL[g.uid] || (PL[g.uid] = { _id: g.uid, jugadores: [], convocados: [] });
+      pl.jugadores = [...(pl.jugadores || []), s._id];
+      pl._cambiada = true;
+      informe.push(`${g.nick} gana la subasta de ${X.J[s._id] ? X.J[s._id].nombre : s._id} por ${s.puja}k`);
+    }
+  }
+
+  // plantillas afectadas por bajas
+  for (const pl of Object.values(PL)) {
+    const antes = (pl.jugadores || []).length;
+    pl.jugadores = (pl.jugadores || []).filter((pid) => !fuera.has(pid));
+    const conv = (pl.convocados || []).filter((pid) => !fuera.has(pid));
+    if (pl.jugadores.length !== antes || conv.length !== (pl.convocados || []).length) { pl.convocados = conv; pl._cambiada = true; ops.push(alineacion(X, pl._id, conv)); }
+    if (pl._cambiada) ops.push({ poner: ruta(X, `plantillas/${pl._id}`), datos: { jugadores: pl.jugadores, convocados: pl.convocados || [] } });
+  }
+  for (const [uid, k] of Object.entries(saldo)) if (k) ops.push({ cambiar: ruta(X, `miembros/${uid}`), datos: { saldo: r1((M[uid].saldo || 0) + k) }, version: M[uid]._ut });
+
+  // 3) nueva ronda de subasta
+  const mer = X.liga.mercado || {};
+  const mc = X.aj.mercado || {};
+  if (!mer.fin_ronda || mer.fin_ronda <= ahora) {
+    const ocupados = new Set(propiedad.map((p) => p._id));
+    for (const s of subastas) if (!s._fuera && s.fin > ahora) ocupados.add(s._id);
+    const libres = Object.keys(X.J).filter((pid) => X.fichable(pid) && !ocupados.has(pid) && !fuera.has(pid) && X.precio(pid) > 0);
+    const n = Math.min(Number(mc.subasta_jugadores_por_ronda || 10), libres.length);
+    const fin = sumarDias(ahora, Number(mc.subasta_dias_por_ronda || 14));
+    for (let i = 0; i < n; i++) {
+      const k = i + (crypto.getRandomValues(new Uint32Array(1))[0] % (libres.length - i));
+      [libres[i], libres[k]] = [libres[k], libres[i]];
+      const pid = libres[i];
+      ops.push({ poner: ruta(X, `subastas/${pid}`), datos: { pid, ronda: (mer.ronda || 0) + 1, salida: Math.ceil(X.precio(pid) * Number(mc.subasta_precio_salida_porcentaje || 85) / 100),
+        puja: 0, pujador: null, pujador_nick: null, fin, inicio: ahora }, soloSiNoExiste: true });
+    }
+    ops.unshift({ cambiar: `ligas/${lid}`, datos: { mercado: { ronda: (mer.ronda || 0) + 1, fin_ronda: fin, inicio_ronda: ahora } }, version: X.liga._ut });
+    informe.push(`nueva ronda de subasta con ${n} jugadores`);
+  }
+  if (ops.length) {
+    try { await db.lote(env, ops); } catch (e) { if (e.status !== 409) throw e; return { ok: false, conflicto: true }; }
+  }
+  return { ok: true, informe };
+}
+
+// ---------------- convocados ----------------
+export async function convocar(context, u, b) {
+  const X = await contexto(context, b.liga);
+  const m = await miembroActivo(X, u.uid);
+  const pl = (await db.leer(X.env, ruta(X, `plantillas/${u.uid}`))) || { jugadores: [], convocados: [] };
+  const max = Number((X.aj.plantilla || {}).titulares || 11);
+  const nuevos = [...new Set((b.convocados || []).map(String))];
+  if (nuevos.length > max) throw new Fallo(`Como mucho ${max} convocados`);
+  for (const pid of nuevos) if (!(pl.jugadores || []).includes(pid)) throw new Fallo("Solo puedes convocar jugadores de tu plantilla");
+  // no se puede convocar a quien ya ha jugado su partido de la jornada en curso
+  const n = jornadaActual(X);
+  if (n !== null) {
+    const jugado = new Set(X.jugados[String(n)] || []);
+    const antes = new Set(pl.convocados || []);
+    const malos = nuevos.filter((pid) => !antes.has(pid) && jugado.has(pid));
+    if (malos.length) throw new Fallo(`No puedes convocar a ${malos.map((p) => X.J[p] ? X.J[p].nombre : p).join(", ")}: ya ha jugado su partido de la jornada ${n}`);
+  }
+  await db.lote(X.env, [{ poner: ruta(X, `plantillas/${u.uid}`), datos: { jugadores: pl.jugadores || [], convocados: nuevos } }, alineacion(X, u.uid, nuevos)]);
+  return { ok: true, nick: m.nick };
+}
+
+// ---------------- subasta: pujar ----------------
+export async function pujar(context, u, b) {
+  const X = await contexto(context, b.liga);
+  const m = await miembroActivo(X, u.uid);
+  const pid = String(b.pid);
+  const s = await db.leer(X.env, ruta(X, `subastas/${pid}`));
+  if (!s || s.fin <= ahoraIso()) throw new Fallo("Esa subasta ya ha terminado");
+  if (s.pujador === u.uid) throw new Fallo("Ya vas ganando esta subasta");
+  const mc = X.aj.mercado || {};
+  const cant = r1(Number(b.cantidad));
+  const minimo = s.puja ? Math.max(r1(s.puja * (1 + Number(mc.subasta_subida_minima_porcentaje || 5) / 100)), s.puja + Number(mc.subasta_subida_minima_k || 1)) : s.salida;
+  if (!(cant >= minimo)) throw new Fallo(`La puja mínima es ${Math.ceil(minimo * 10) / 10}k`);
+  if (disponible(X, m) < 0) throw new Fallo("Con saldo negativo no puedes pujar");
+  const plM = await db.leer(X.env, ruta(X, `plantillas/${u.uid}`));
+  const lim = comprobarLimites(X, m, (plM && plM.jugadores) || [], [pid]);
+  if (lim) throw new Fallo(lim);
+  const todas = await db.consulta(X.env, `ligas/${X.lid}`, "subastas", { filtros: [["pujador", "==", u.uid]] });
+  const ocupado = todas.filter((x) => x._id !== pid && x.fin > ahoraIso()).reduce((a, x) => a + x.puja, 0);
+  if (cant > disponible(X, m) - ocupado) throw new Fallo(`No te llega: tienes ${disponible(X, m)}k y ${r1(ocupado)}k ya comprometidos en otras pujas`);
+  let fin = s.fin;
+  const h = Number(mc.subasta_prorroga_horas || 24);
+  if (mc.subasta_prorroga_activada !== false && new Date(s.fin).getTime() - Date.now() < h * 3600e3) fin = new Date(Date.now() + h * 3600e3).toISOString();
+  try {
+    await db.lote(X.env, [{ cambiar: ruta(X, `subastas/${pid}`), datos: { puja: cant, pujador: u.uid, pujador_nick: m.nick, fin, pujas: (s.pujas || 0) + 1 }, version: s._ut }]);
+  } catch (e) { if (e.status === 409) throw new Fallo("Alguien ha pujado a la vez. Recarga e inténtalo de nuevo"); throw e; }
+  return { ok: true, fin, prorroga: fin !== s.fin };
+}
+
+// ---------------- venta rapida ----------------
+export async function venderRapido(context, u, b) {
+  const X = await contexto(context, b.liga);
+  const m = await miembroActivo(X, u.uid);
+  const pid = String(b.pid);
+  const p = await db.leer(X.env, ruta(X, `propiedad/${pid}`));
+  if (!p || p.uid !== u.uid) throw new Fallo("Ese jugador no es tuyo");
+  if (protegido(p) || sinRevancha(p)) throw new Fallo("Ese jugador está protegido y todavía no se puede vender");
+  const mc = X.aj.mercado || {};
+  if (mc.venta_rapida_toda_la_temporada === false && !enPrimerasSemanas(X)) throw new Fallo("La venta rápida solo está permitida al inicio de la temporada");
+  const cobro = r1(X.precio(pid) * Number(mc.venta_rapida_porcentaje || 80) / 100);
+  const pl = await db.leer(X.env, ruta(X, `plantillas/${u.uid}`));
+  const jug = (pl.jugadores || []).filter((x) => x !== pid), conv = (pl.convocados || []).filter((x) => x !== pid);
+  try {
+    await db.lote(X.env, [
+      { borrar: ruta(X, `propiedad/${pid}`), version: p._ut },
+      { poner: ruta(X, `plantillas/${u.uid}`), datos: { jugadores: jug, convocados: conv } },
+      ...(conv.length !== (pl.convocados || []).length ? [alineacion(X, u.uid, conv)] : []),
+      { cambiar: ruta(X, `miembros/${u.uid}`), datos: { saldo: r1((m.saldo || 0) + cobro) }, version: m._ut },
+      mov(X, { pid, de: u.uid, a: null, tipo: "venta", precio: cobro }),
+    ]);
+  } catch (e) { if (e.status === 409) throw new Fallo("Ha cambiado algo a la vez. Recarga e inténtalo de nuevo"); throw e; }
+  return { ok: true, cobro };
+}
+
+// ---------------- blindaje ----------------
+export async function blindar(context, u, b) {
+  const X = await contexto(context, b.liga);
+  const m = await miembroActivo(X, u.uid);
+  const pid = String(b.pid);
+  const k = r1(Number(b.k));
+  if (!(k > 0)) throw new Fallo("Escribe cuánto quieres invertir");
+  const p = await db.leer(X.env, ruta(X, `propiedad/${pid}`));
+  if (!p || p.uid !== u.uid) throw new Fallo("Ese jugador no es tuyo");
+  if (disponible(X, m) < k) throw new Fallo("No tienes tanto dinero");
+  const coste = Number((X.aj.clausulas || {}).blindaje_coste_por_k_subido || 0.5);
+  const sube = r1(k / coste);
+  try {
+    await db.lote(X.env, [
+      { cambiar: ruta(X, `propiedad/${pid}`), datos: { blindaje: r1((p.blindaje || 0) + sube) }, version: p._ut },
+      { cambiar: ruta(X, `miembros/${u.uid}`), datos: { saldo: r1((m.saldo || 0) - k) }, version: m._ut },
+    ]);
+  } catch (e) { if (e.status === 409) throw new Fallo("Ha cambiado algo a la vez. Recarga e inténtalo de nuevo"); throw e; }
+  return { ok: true, clausula: precioClausula(X, pid, { blindaje: (p.blindaje || 0) + sube }) };
+}
+
+// ---------------- clausula ----------------
+export async function pagarClausula(context, u, b) {
+  const X = await contexto(context, b.liga);
+  const c = X.aj.clausulas || {};
+  if (c.activadas === false) throw new Fallo("Las cláusulas están desactivadas en esta liga");
+  if (enPrimerasSemanas(X)) throw new Fallo("En las primeras semanas de la temporada no se pueden pagar cláusulas");
+  const comprador = await miembroActivo(X, u.uid);
+  const pid = String(b.pid);
+  const p = await db.leer(X.env, ruta(X, `propiedad/${pid}`));
+  if (!p) throw new Fallo("Ese jugador no tiene dueño");
+  if (p.uid === u.uid) throw new Fallo("Ya es tuyo");
+  if (protegido(p)) throw new Fallo("Ese jugador está protegido");
+  if (sinRevancha(p) && p.revancha_uid === u.uid) throw new Fallo("Te lo robaron hace poco: todavía no puedes recuperarlo con su cláusula");
+  if (!X.fichable(pid)) throw new Fallo("Ese jugador ya no está disponible");
+  const precio = precioClausula(X, pid, p);
+  const plC = await db.leer(X.env, ruta(X, `plantillas/${u.uid}`));
+  const limC = comprobarLimites(X, comprador, (plC && plC.jugadores) || [], [pid]);
+  if (limC) throw new Fallo(limC);
+  if (disponible(X, comprador) < precio) throw new Fallo(`La cláusula es de ${precio}k y no te llega`);
+  const vendedor = await db.leer(X.env, ruta(X, `miembros/${p.uid}`));
+  const recibido = r1(precio * (1 - Number(c.porcentaje_que_se_pierde || 0) / 100));
+  const [plA, plB] = await Promise.all([db.leer(X.env, ruta(X, `plantillas/${p.uid}`)), db.leer(X.env, ruta(X, `plantillas/${u.uid}`))]);
+  const ahora = ahoraIso();
+  const convA = (plA.convocados || []).filter((x) => x !== pid);
+  try {
+    await db.lote(X.env, [
+      { poner: ruta(X, `propiedad/${pid}`), datos: { uid: u.uid, desde: ahora, blindaje: 0, protegido_hasta: sumarDias(ahora, Number(c.proteccion_dias ?? 14)),
+        revancha_uid: p.uid, revancha_hasta: sumarDias(ahora, Number(c.sin_revancha_dias ?? 28)) }, version: p._ut },
+      { poner: ruta(X, `plantillas/${p.uid}`), datos: { jugadores: (plA.jugadores || []).filter((x) => x !== pid), convocados: convA } },
+      alineacion(X, p.uid, convA),
+      { poner: ruta(X, `plantillas/${u.uid}`), datos: { jugadores: [...((plB && plB.jugadores) || []), pid], convocados: (plB && plB.convocados) || [] } },
+      { cambiar: ruta(X, `miembros/${u.uid}`), datos: { saldo: r1((comprador.saldo || 0) - precio) }, version: comprador._ut },
+      { cambiar: ruta(X, `miembros/${p.uid}`), datos: { saldo: r1((vendedor.saldo || 0) + recibido) }, version: vendedor._ut },
+      mov(X, { pid, de: p.uid, a: u.uid, tipo: "clausula", precio, recibido }),
+    ]);
+  } catch (e) { if (e.status === 409) throw new Fallo("Ha cambiado algo a la vez. Recarga e inténtalo de nuevo"); throw e; }
+  return { ok: true, precio, a: vendedor.nick };
+}
+
+// ---------------- ofertas: traspaso (dinero por jugadores) e intercambio (jugadores y dinero) ----------------
+export async function ofertar(context, u, b) {
+  const X = await contexto(context, b.liga);
+  const yo = await miembroActivo(X, u.uid);
+  const otro = await miembroActivo(X, String(b.para)).catch(() => { throw new Fallo("Ese manager no está en la liga"); });
+  if (otro.uid === u.uid) throw new Fallo("No puedes hacerte una oferta a ti mismo");
+  const doy = [...new Set((b.doy || []).map(String))], pido = [...new Set((b.pido || []).map(String))];
+  const dinero = r1(Number(b.dinero) || 0);   // > 0: pago yo; < 0: paga el otro
+  if (!doy.length && !pido.length) throw new Fallo("La oferta tiene que incluir algún jugador");
+  if (doy.length && pido.length === 0 && dinero >= 0 && (X.aj.mercado || {}).intercambios_activados === false) throw new Fallo("Intercambios desactivados");
+  if (doy.length && pido.length && (X.aj.mercado || {}).intercambios_activados === false) throw new Fallo("Los intercambios están desactivados en esta liga");
+  await validarOferta(X, { de: u.uid, para: otro.uid, doy, pido, dinero }, yo, otro);
+  const id = db.nuevoId();
+  await db.lote(X.env, [{ poner: ruta(X, `ofertas/${id}`), datos: { de: u.uid, de_nick: yo.nick, para: otro.uid, para_nick: otro.nick, doy, pido, dinero, estado: "pendiente", fecha: ahoraIso() } }]);
+  return { ok: true, id };
+}
+
+async function validarOferta(X, o, de, para) {
+  const props = await Promise.all([...o.doy, ...o.pido].map((pid) => db.leer(X.env, ruta(X, `propiedad/${pid}`))));
+  const P = Object.fromEntries([...o.doy, ...o.pido].map((pid, i) => [pid, props[i]]));
+  for (const pid of o.doy) { if (!P[pid] || P[pid].uid !== o.de) throw new Fallo(`${nombre(X, pid)} ya no es de ${de.nick}`); }
+  for (const pid of o.pido) { if (!P[pid] || P[pid].uid !== o.para) throw new Fallo(`${nombre(X, pid)} ya no es de ${para.nick}`); }
+  for (const pid of [...o.doy, ...o.pido]) if (protegido(P[pid]) || sinRevancha(P[pid])) throw new Fallo(`${nombre(X, pid)} está protegido y no se puede traspasar`);
+  const [plDe, plPara] = await Promise.all([db.leer(X.env, ruta(X, `plantillas/${o.de}`)), db.leer(X.env, ruta(X, `plantillas/${o.para}`))]);
+  const l1 = comprobarLimites(X, de, ((plDe && plDe.jugadores) || []).filter((x) => !o.doy.includes(x)), o.pido);
+  const l2 = comprobarLimites(X, para, ((plPara && plPara.jugadores) || []).filter((x) => !o.pido.includes(x)), o.doy);
+  if (l1) throw new Fallo(`${de.nick}: ${l1}`);
+  if (l2) throw new Fallo(`${para.nick}: ${l2}`);
+  if (o.dinero > 0 && disponible(X, de) < o.dinero) throw new Fallo(`${de.nick} no tiene ${o.dinero}k`);
+  if (o.dinero < 0 && disponible(X, para) < -o.dinero) throw new Fallo(`${para.nick} no tiene ${-o.dinero}k`);
+  return P;
+}
+const nombre = (X, pid) => (X.J[pid] ? X.J[pid].nombre : pid);
+
+export async function responderOferta(context, u, b) {
+  const X = await contexto(context, b.liga);
+  const o = await db.leer(X.env, ruta(X, `ofertas/${b.id}`));
+  if (!o || o.estado !== "pendiente") throw new Fallo("Esa oferta ya no está pendiente");
+  const r = String(b.respuesta);
+  if (r === "cancelar") { if (o.de !== u.uid) throw new Fallo("No es tu oferta", 403); }
+  else if (o.para !== u.uid) throw new Fallo("Esa oferta no es para ti", 403);
+  if (r === "rechazar" || r === "cancelar") {
+    await db.lote(X.env, [{ cambiar: ruta(X, `ofertas/${o._id}`), datos: { estado: r === "rechazar" ? "rechazada" : "cancelada", respondida: ahoraIso() }, version: o._ut }]);
+    return { ok: true };
+  }
+  if (r !== "aceptar") throw new Fallo("Respuesta no válida");
+  const [de, para] = await Promise.all([miembroActivo(X, o.de), miembroActivo(X, o.para)]);
+  const P = await validarOferta(X, o, de, para);
+  const [plDe, plPara] = await Promise.all([db.leer(X.env, ruta(X, `plantillas/${o.de}`)), db.leer(X.env, ruta(X, `plantillas/${o.para}`))]);
+  const ahora = ahoraIso();
+  const tipo = o.doy.length && o.pido.length ? "intercambio" : "traspaso";
+  const proteccion = Number((X.aj.clausulas || {}).proteccion_dias ?? 14);
+  const quitar = (pl, fuera, entra) => {
+    const j = (pl.jugadores || []).filter((x) => !fuera.includes(x)).concat(entra);
+    return { jugadores: j, convocados: (pl.convocados || []).filter((x) => !fuera.includes(x)) };
+  };
+  const nDe = quitar(plDe, o.doy, o.pido), nPara = quitar(plPara, o.pido, o.doy);
+  const ops = [
+    { cambiar: ruta(X, `ofertas/${o._id}`), datos: { estado: "aceptada", respondida: ahora }, version: o._ut },
+    { poner: ruta(X, `plantillas/${o.de}`), datos: nDe }, { poner: ruta(X, `plantillas/${o.para}`), datos: nPara },
+    alineacion(X, o.de, nDe.convocados), alineacion(X, o.para, nPara.convocados),
+  ];
+  const grupo = db.nuevoId();
+  // el precio de cada jugador en el movimiento: el dinero repartido entre los jugadores que se reciben a cambio
+  const pagaPorCadaPido = o.pido.length ? Math.max(o.dinero, 0) / o.pido.length : 0;
+  const pagaPorCadaDoy = o.doy.length ? Math.max(-o.dinero, 0) / o.doy.length : 0;
+  for (const pid of o.doy) {
+    ops.push({ poner: ruta(X, `propiedad/${pid}`), datos: { uid: o.para, desde: ahora, blindaje: 0, protegido_hasta: sumarDias(ahora, proteccion) }, version: P[pid]._ut });
+    ops.push(mov(X, { pid, de: o.de, a: o.para, tipo, precio: r1(pagaPorCadaDoy), recibido: r1(pagaPorCadaDoy), grupo }));
+  }
+  for (const pid of o.pido) {
+    ops.push({ poner: ruta(X, `propiedad/${pid}`), datos: { uid: o.de, desde: ahora, blindaje: 0, protegido_hasta: sumarDias(ahora, proteccion) }, version: P[pid]._ut });
+    ops.push(mov(X, { pid, de: o.para, a: o.de, tipo, precio: r1(pagaPorCadaPido), recibido: r1(pagaPorCadaPido), grupo }));
+  }
+  if (o.dinero) {
+    ops.push({ cambiar: ruta(X, `miembros/${o.de}`), datos: { saldo: r1((de.saldo || 0) - o.dinero) }, version: de._ut });
+    ops.push({ cambiar: ruta(X, `miembros/${o.para}`), datos: { saldo: r1((para.saldo || 0) + o.dinero) }, version: para._ut });
+  }
+  try { await db.lote(X.env, ops); } catch (e) { if (e.status === 409) throw new Fallo("Ha cambiado algo a la vez. Recarga e inténtalo de nuevo"); throw e; }
+  return { ok: true };
+}
+
+// ---------------- vista del mercado para la web ----------------
+export async function verMercado(context, u, lid) {
+  await mantenimiento(context, lid).catch(() => null);
+  const X = await contexto(context, lid);
+  const { env } = X;
+  const [subastas, movs, propiedad] = await Promise.all([
+    db.lista(env, ruta(X, "subastas")),
+    db.consulta(env, `ligas/${lid}`, "movimientos", { orden: ["fecha", "DESCENDING"], limite: 60 }),
+    db.lista(env, ruta(X, "propiedad"))]);
+  const out = { mercado: X.liga.mercado || {}, subastas: subastas.sort((a, b) => (a.fin < b.fin ? -1 : 1)), movimientos: movs,
+    propiedad: Object.fromEntries(propiedad.map((p) => [p._id, { uid: p.uid, clausula: precioClausula(X, p._id, p), protegido_hasta: p.protegido_hasta || null,
+      revancha_uid: p.revancha_uid || null, revancha_hasta: p.revancha_hasta || null, blindaje: p.blindaje || 0 }])),
+    primeras_semanas: enPrimerasSemanas(X), jornada_actual: jornadaActual(X) };
+  if (u) {
+    const m = await db.leer(env, ruta(X, `miembros/${u.uid}`));
+    if (m && m.estado === "aprobado") {
+      const [pl, de, para] = await Promise.all([db.leer(env, ruta(X, `plantillas/${u.uid}`)),
+        db.consulta(env, `ligas/${lid}`, "ofertas", { filtros: [["de", "==", u.uid]] }),
+        db.consulta(env, `ligas/${lid}`, "ofertas", { filtros: [["para", "==", u.uid]] })]);
+      out.yo = { uid: u.uid, nick: m.nick, saldo: m.saldo, disponible: disponible(X, m), plantilla: pl || { jugadores: [], convocados: [] },
+        comprometido: r1(subastas.filter((s) => s.pujador === u.uid && s.fin > ahoraIso()).reduce((a, s) => a + s.puja, 0)),
+        ofertas: [...de, ...para].filter((o) => o.estado === "pendiente" || o.respondida > sumarDias(ahoraIso(), -7)).sort((a, b) => (a.fecha < b.fecha ? 1 : -1)) };
+    }
+  }
+  return out;
+}
+
+// ---------------- chat ----------------
+export async function verChat(context, lid, desde) {
+  const { env } = context;
+  const filtros = desde ? [["fecha", ">", String(desde)]] : [];
+  const msgs = await db.consulta(env, `ligas/${lid}`, "chat", { filtros, orden: ["fecha", "DESCENDING"], limite: 80 });
+  return { mensajes: msgs.reverse() };
+}
+export async function escribirChat(context, u, b) {
+  const X = await contexto(context, b.liga);
+  if ((X.aj.chat || {}).activado === false) throw new Fallo("El chat está desactivado en esta liga");
+  const m = await miembroActivo(X, u.uid);
+  const texto = String(b.texto || "").trim().slice(0, 500);
+  if (!texto) throw new Fallo("Mensaje vacío");
+  await db.lote(X.env, [{ poner: ruta(X, `chat/${db.nuevoId()}`), datos: { uid: u.uid, nick: m.nick, texto, fecha: ahoraIso() } }]);
+  return { ok: true };
+}

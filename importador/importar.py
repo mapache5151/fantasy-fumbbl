@@ -75,9 +75,16 @@ def importar_partidos(R, partidos, jugadores):
             partidos[mid] = {"torneo": tid, "division": nombres.get(tid, str(tid)), "ronda": ronda,
                              "fecha": str(g.get("finished") or g.get("started") or "")[:16], "replay": rid,
                              "local": resumen["local"], "visitante": resumen["visitante"], "detalle": detalle}
+            fecha = partidos[mid]["fecha"]
             for pid, v in jug.items():
                 if pid not in jugadores:
-                    jugadores[pid] = dict(v, division=nombres.get(tid, str(tid)), estado="activo")
+                    jugadores[pid] = dict(v, division=nombres.get(tid, str(tid)), estado="activo", datos_de=fecha)
+                elif fecha >= jugadores[pid].get("datos_de", ""):
+                    # el partido mas reciente manda: atributos, habilidades, subidas y coste actuales
+                    for k in ("ma", "st", "ag", "pa", "av", "habilidades", "lesiones", "subidas", "coste", "posicion", "nombre"):
+                        if k in v:
+                            jugadores[pid][k] = v[k]
+                    jugadores[pid]["datos_de"] = fecha
             for pid in resumen["muertos"]:
                 if pid in jugadores:
                     jugadores[pid]["estado"] = "muerto"
@@ -146,15 +153,52 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
         for mv in sorted(web.get("movimientos", []), key=lambda x: x.get("fecha") or ""):
             historia[mv["pid"]].append((mv.get("fecha") or "", mv.get("a")))
         uid_a_nick = {v["uid"]: n for n, v in managers.items()}
+        titulares = int(((web.get("ajustes") or {}).get("plantilla") or {}).get("titulares") or 11)
+        alins = defaultdict(list)   # uid -> [(fecha, convocados)]
+        for a in sorted(web.get("alineaciones", []), key=lambda x: x.get("fecha") or ""):
+            alins[a["uid"]].append((a.get("fecha") or "", a.get("convocados") or []))
+        candidatos = defaultdict(set)   # uid -> jugadores que ha tenido alguna vez
+        for pid, h in historia.items():
+            for _, a in h:
+                if a:
+                    candidatos[a].add(pid)
+        muerte = {}   # pid -> momento (UTC) del partido en que murio
+        for pid, j in jugadores.items():
+            if j.get("estado") == "muerto" and j.get("baja_en") in partidos:
+                muerte[pid] = _utc(partidos[j["baja_en"]].get("fecha") or "")
 
-        def dueno(pid, fecha):
-            f = _utc(fecha)
+        def dueno_uid(pid, f):
             quien = None
             for cuando, a in historia.get(pid, []):
                 if cuando <= f:
                     quien = a
-            return uid_a_nick.get(quien)
+            return quien
+
+        def dueno(pid, fecha):
+            return uid_a_nick.get(dueno_uid(pid, _utc(fecha)))
+
+        cache_xi = {}
+
+        def once(uid, fecha):
+            """Los que puntuan para el manager a esa hora: sus convocados que siguen siendo suyos y vivos,
+            y si son menos de 11, se completa con sus suplentes de mas valor."""
+            f = _utc(fecha)
+            if (uid, f) in cache_xi:
+                return cache_xi[(uid, f)]
+            conv = []
+            for cuando, c in alins.get(uid, []):
+                if cuando <= f:
+                    conv = c
+            valido = lambda p: dueno_uid(p, f) == uid and not (p in muerte and muerte[p] < f)
+            xi = [p for p in conv if valido(p)][:titulares]
+            if len(xi) < titulares:
+                banca = sorted((p for p in candidatos[uid] if p not in xi and valido(p)),
+                               key=lambda p: -(jugadores.get(p, {}).get("coste") or 0))
+                xi += banca[:titulares - len(xi)]
+            cache_xi[(uid, f)] = set(xi)
+            return cache_xi[(uid, f)]
     else:
+        once = None
         plantillas = F.cargar_json(os.path.join(F.DATOS, "plantillas.json"), {"managers": {}})
         activos = {m["nombre"] for m in (F.cargar_json(os.path.join(F.RAIZ, "config", "managers.json"), []) or [])}
         managers = {n: v for n, v in plantillas.get("managers", {}).items() if n in activos}
@@ -180,7 +224,7 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
             pj[pid][str(p["ronda"])] += v
             if dueno:
                 n = dueno(pid, p.get("fecha") or "")
-                if n:
+                if n and pid in once(managers[n]["uid"], p.get("fecha") or ""):
                     pm[n][str(p["ronda"])] += v
     puntos_jugadores = {pid: {r: round(v, 2) for r, v in d.items()} for pid, d in pj.items()}
 
@@ -194,23 +238,42 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
     tabla = {n: {"nombre": n, "equipo_fumbbl": managers[n].get("equipo_fumbbl"), "por_jornada": {}, "ingresos": {},
                  "saldo_inicial": managers[n].get("saldo_inicial", 0), "jornada_alta": managers[n].get("jornada_alta", primera)}
              for n in nombres}
+    # saldo negativo (fase 2): puntos al porcentaje indicado en la clasificacion y sin primas; el dinero se cobra entero.
+    # Las jornadas ya cerradas conservan la marca que tenian (se guarda en clasificacion.json).
+    previo = {m["nombre"]: m.get("negativo", {}) for m in (F.cargar_json(os.path.join(F.DATOS, "clasificacion.json"), {}) or {}).get("managers", [])}
+    neg_cfg = ((web or {}).get("ajustes") or {}).get("mercado", {}).get("saldo_negativo", {}) if web else {}
+    pct = float(neg_cfg.get("porcentaje_puntos", 50)) / 100 if isinstance(neg_cfg, dict) else 0.5
+    acumulado = {n: 0.0 for n in nombres}
+    for n in nombres:
+        tabla[n]["negativo"] = {}
     for j in jornadas:
         r = str(j["n"])
-        pts = []
+        pts, pts_clas = [], []
         for n in nombres:
             m = managers[n]
             if j["n"] < m.get("jornada_alta", primera):
                 p = None
             else:
                 p = round(pm[n].get(r, 0) if dueno else sum(puntos_jugadores.get(pid, {}).get(r, 0) for pid in m["jugadores"]), 2)
-            tabla[n]["por_jornada"][r] = p
+            if web and p is not None:
+                if j["cerrada"] and r in previo.get(n, {}):
+                    neg = previo[n][r]
+                else:
+                    neg = (m.get("saldo_inicial", 0) + acumulado[n]) < 0
+                tabla[n]["negativo"][r] = neg
+            else:
+                neg = False
+            tabla[n]["por_jornada"][r] = round(p * pct, 2) if (p is not None and neg) else p
             pts.append(p)
+            pts_clas.append(None if p is None else (round(p * pct, 2) if neg else p))
         if j["cerrada"]:
             jugaron = [i for i, p in enumerate(pts) if p is not None]
-            pr = primas([pts[i] for i in jugaron], ing)
-            for k, i in enumerate(jugaron):
+            con_prima = [i for i in jugaron if not tabla[nombres[i]]["negativo"].get(r)]
+            pr = dict(zip(con_prima, primas([pts_clas[i] for i in con_prima], ing)))
+            for i in jugaron:
                 n = nombres[i]
-                tabla[n]["ingresos"][r] = round(ing["fijo_por_jornada"] + ing["por_punto"] * max(pts[i], 0) + pr[k], 1)
+                tabla[n]["ingresos"][r] = round(ing["fijo_por_jornada"] + ing["por_punto"] * max(pts[i], 0) + pr.get(i, 0), 1)
+                acumulado[n] += tabla[n]["ingresos"][r]
     for n in nombres:
         t = tabla[n]
         t["total"] = round(sum(p for p in t["por_jornada"].values() if p is not None), 2)
@@ -223,6 +286,24 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
         t["puesto"] = i
     return {"actualizado": AHORA, "liga": R["liga_fumbowl"].get("nombre", "Fumbowl"),
             "jornadas": jornadas, "managers": orden, "origen": "web" if web else "fichero"}, puntos_jugadores
+
+
+def resumen_servidor(partidos, jugadores):
+    """Fichero pequeño para el servidor de la web (que tiene muy poco tiempo de calculo por peticion):
+    precio, tipo, estado y equipo de cada jugador; cuando murio; quien ha jugado cada jornada; equipos de la liga."""
+    jug = {pid: [round((j.get("coste") or 0) / 1000, 1), j.get("tipo"), j.get("estado"), str(j.get("equipo")), j.get("nombre"), j.get("equipo_nombre")]
+           for pid, j in jugadores.items()}
+    muertes = {pid: _utc(partidos[j["baja_en"]].get("fecha") or "") for pid, j in jugadores.items()
+               if j.get("estado") == "muerto" and j.get("baja_en") in partidos}
+    jugados = defaultdict(set)
+    equipos = {}
+    for p in partidos.values():
+        jugados[str(p["ronda"])].update(p["detalle"].keys())
+        for lado in ("local", "visitante"):
+            e = p.get(lado) or {}
+            if e.get("id"):
+                equipos[str(e["id"])] = {"nombre": e.get("nombre"), "entrenador": e.get("entrenador")}
+    return {"jug": jug, "muertes": muertes, "jugados": {r: sorted(v) for r, v in jugados.items()}, "equipos": equipos}
 
 
 def main():
@@ -258,6 +339,7 @@ def main():
     log("Managers leidos de la web: " + (str(sum(1 for m in web["miembros"] if m.get("estado") == "aprobado")) if web else "la liga aun no esta creada en la web"))
     clas, pts = clasificacion(R, partidos, jugadores, cal, web)
     F.guardar_json(os.path.join(F.DATOS, "clasificacion.json"), clas)
+    F.guardar_json(os.path.join(F.DATOS, "servidor.json"), resumen_servidor(partidos, jugadores))
     F.guardar_json(os.path.join(F.DATOS, "puntos_jugadores.json"), pts)
     log(f"Jugadores: {len(jugadores)} | managers en la clasificacion: {len(clas['managers'])}")
     os.makedirs(os.path.join(F.RAIZ, "registro"), exist_ok=True)
