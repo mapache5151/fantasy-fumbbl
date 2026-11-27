@@ -110,11 +110,17 @@ def clasificacion(R, partidos, jugadores, calendario):
     managers = {n: v for n, v in plantillas.get("managers", {}).items() if n in activos}
     ing = R["ingresos"]
     primera = R["liga_fumbowl"].get("primera_jornada_que_puntua", 1)
-    a_mano = set(R["liga_fumbowl"].get("jornadas_cerradas_a_mano", []))
+    a_mano = R["liga_fumbowl"].get("jornadas_cerradas_a_mano", [])
+    # jornadas cerradas por el admin: {ronda: fecha de cierre}. Los partidos de esa ronda jugados
+    # despues del cierre no puntuan (asi no cambian ingresos ni primas ya cobrados).
+    cierres = {str(r): None for r in a_mano} if isinstance(a_mano, list) else {str(k): v for k, v in a_mano.items()}
 
     # puntos de cada jugador por jornada
     pj = defaultdict(lambda: defaultdict(float))
     for p in partidos.values():
+        cierre = cierres.get(str(p["ronda"]))
+        if cierre and str(p.get("fecha") or "") > cierre:
+            continue
         for pid, det in p["detalle"].items():
             pj[pid][str(p["ronda"])] += F.puntos(det, R)
     puntos_jugadores = {pid: {r: round(v, 2) for r, v in d.items()} for pid, d in pj.items()}
@@ -124,7 +130,7 @@ def clasificacion(R, partidos, jugadores, calendario):
         if r == "None" or int(r) < primera:
             continue
         jornadas.append({"n": int(r), "jugados": c["jugados"], "total": c["total"],
-                         "cerrada": c["jugados"] == c["total"] or int(r) in a_mano})
+                         "cerrada": c["jugados"] == c["total"] or str(r) in cierres})
     nombres = sorted(managers)
     tabla = {n: {"nombre": n, "equipo_fumbbl": managers[n].get("equipo_fumbbl"), "por_jornada": {}, "ingresos": {},
                  "saldo_inicial": managers[n].get("saldo_inicial", 0), "jornada_alta": managers[n].get("jornada_alta", primera)}

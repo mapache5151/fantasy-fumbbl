@@ -173,7 +173,9 @@
     "nombre": "Fumbowl 2026",
     "grupo_fumbbl": 13713,
     "primera_jornada_que_puntua": 1,
-    "jornadas_cerradas_a_mano": [],
+    "jornadas_cerradas_a_mano": {
+      "1": "2026-11-27T21:28"
+    },
     "temporada_2026_torneos": [
       67671,
       67673,
