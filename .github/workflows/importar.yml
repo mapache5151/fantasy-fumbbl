@@ -1,0 +1,31 @@
+name: Importar FUMBBL
+
+on:
+  schedule:
+    - cron: "17 5 * * *"   # cada dia a las 05:17 UTC (06:17 en Madrid en invierno)
+  workflow_dispatch:        # boton "Run workflow" para lanzarlo a mano
+
+permissions:
+  contents: write           # para guardar el registro y que GitHub no desactive la tarea a los 60 dias
+
+jobs:
+  importar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install firebase-admin
+      - name: Comprobar conexion con FUMBBL y Firebase
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: python importador/comprobar_conexion.py
+      - name: Guardar registro
+        if: always()
+        run: |
+          git config user.name "fantasy-bot"
+          git config user.email "fantasy-bot@users.noreply.github.com"
+          git add registro/
+          git commit -m "Registro de la importacion" || echo "Sin cambios"
+          git push
