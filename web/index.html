@@ -22,6 +22,8 @@
   .tabla { width:100%; border-collapse:collapse; background:var(--panel); border-radius:8px; overflow:hidden; }
   .tabla th, .tabla td { padding:9px 10px; text-align:left; border-bottom:1px solid var(--linea); }
   .tabla th { color:var(--suave); font-weight:600; font-size:13px; text-transform:uppercase; letter-spacing:.3px; }
+  .tabla th.ordenable { cursor:pointer; user-select:none; }
+  .tabla th.ordenable:hover { color:var(--oro, #d4a64a); }
   .tabla td.num, .tabla th.num { text-align:right; font-variant-numeric: tabular-nums; }
   .tabla tr.clic { cursor:pointer; } .tabla tr.clic:hover td { background:#22344f; }
   .sub { color:var(--suave); font-size:13px; }
