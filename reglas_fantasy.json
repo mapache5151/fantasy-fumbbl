@@ -1,0 +1,106 @@
+{
+  "_info": "Reglas por defecto del FUMBBL Fantasy. El admin de cada liga puede cambiar cualquier valor. Actualizado 27/11/2026.",
+
+  "puntos": {
+    "jugar_partido": 1,
+    "touchdown": 5,
+    "pase_completado": 2,
+    "intercepcion": 2,
+    "desvio": 0,
+    "mvp": 1,
+    "victoria_equipo": 1,
+    "empate_equipo": 0,
+
+    "ko_causado_placaje": 1,
+    "ko_causado_falta": 1,
+    "baja_causada_placaje": 3,
+    "baja_causada_falta": 2,
+    "baja_causada_otros_medios": 1,
+    "extra_lesion_grave_causada": 1,
+    "extra_muerte_causada": 1,
+    "extra_muerte_por_subida_del_muerto": 1,
+    "extra_muerte_star_player_por_cada_50k": 1,
+    "extra_muerte_star_player_redondeo": "hacia abajo (115k = +2)",
+
+    "sufrir_lesion": -1,
+    "sufrir_lesion_grave": -2,
+    "morir": -5,
+    "expulsado_falta": -1,
+    "expulsado_arma_secreta": -1,
+    "turnover_propio": -0.2,
+    "turnover_y_expulsion_se_suman": true,
+    "equipo_concede": 0
+  },
+
+  "clasificacion_heridas": {
+    "_nota": "Resultado final tras apotecario o Regeneracion. Cada herida aparece dos veces en la repeticion: se cuenta una vez.",
+    "lesion": ["Badly Hurt", "Seriously Hurt", "Serious Injury"],
+    "lesion_grave": ["Lasting Injury"],
+    "muerte": ["Dead"],
+    "_criterio": "Lesion grave = solo la que resta un atributo (Lasting Injury)"
+  },
+
+  "tipos_de_herida": {
+    "_nota": "Campo injuryType de la repeticion. Las caidas propias no dan puntos a nadie.",
+    "placaje": ["block"],
+    "falta": ["foul"],
+    "otros_medios": ["stab", "projectileVomit", "bomb", "throwTeamMate", "crowdpush", "chainsaw", "ballAndChain"],
+    "caida_propia_sin_atacante": ["dropDodge", "dropGfi", "dropLeap"],
+    "_pendiente": "Ir anadiendo los tipos nuevos que aparezcan en las repeticiones"
+  },
+
+  "turnovers": {
+    "_nota": "A quien se le resta el turnover propio",
+    "esquiva_ir_a_por_ello_salto_recoger_fallido": "jugador que lo intentaba",
+    "cae_al_placar": "jugador que placaba",
+    "pase_fallido_o_pifiado": "pasador",
+    "pase_bueno_no_atrapado": "receptor",
+    "entrega_no_atrapada": "receptor",
+    "expulsion_por_falta": "jugador que hacia la falta",
+    "pase_interceptado": "pasador",
+    "fallo_habilidad_negativa": "jugador que falla (Animal Savagery, Bone Head, Really Stupid...)"
+  },
+
+  "plantilla": {
+    "presupuesto_inicial": 1000,
+    "jugadores_reparto_inicial": 11,
+    "reparto": "aleatorio puro, sin superar el presupuesto",
+    "titulares": 11,
+    "maximo_plantilla": 16,
+    "minimo_plantilla": 0,
+    "maximo_mismo_equipo": 3,
+    "permitir_jugadores_de_tu_equipo": false,
+    "no_fichables": ["journeyman", "mercenario", "star player", "incentivos"],
+    "muerte_despido_retirada": "sale de la plantilla sin recuperar dinero"
+  },
+
+  "mercado": {
+    "venta_rapida_porcentaje": 80,
+    "subasta_jugadores_por_ronda": 10,
+    "subasta_dias_por_ronda": 14,
+    "subasta_precio_salida_porcentaje": 85,
+    "subasta_subida_minima_porcentaje": 5,
+    "subasta_subida_minima_k": 1,
+    "subasta_prorroga_activada": true,
+    "subasta_prorroga_horas": 24,
+    "intercambios_activados": true
+  },
+
+  "clausulas": {
+    "activadas": true,
+    "multiplicador_precio": 1.5,
+    "blindaje_coste_por_k_subido": 0.5,
+    "porcentaje_que_se_pierde": 0,
+    "proteccion_dias": 14,
+    "sin_revancha_dias": 28,
+    "maximo_proteccion": "toda la temporada",
+    "primeras_2_semanas": "sin clausulas; si traspasos e intercambios pactados y venta rapida"
+  },
+
+  "liga_fumbowl": {
+    "grupo_fumbbl": 13713,
+    "temporada_2026_torneos": [67671, 67673, 67674, 67675, 67676, 67677, 67678, 67679],
+    "jornada": "la ronda N de todas las divisiones es la jornada N",
+    "rondas": 13
+  }
+}

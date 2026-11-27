@@ -1,0 +1,8 @@
+# Nunca subir claves
+*service-account*.json
+*firebase-adminsdk*.json
+clave*.json
+# Archivos locales
+__pycache__/
+resultado_*.txt
+*.bat
