@@ -1,5 +1,5 @@
-Importacion: 2026-11-27T23:15Z
-Reprocesando todos los partidos desde cero
-Partidos nuevos importados: 156 (total 156)
+Importacion: 2026-11-27T23:16Z
+Partidos nuevos importados: 0 (total 156)
+Equipos revisados: 112, despedidos nuevos: 0
 Managers leidos de la web: 3
 Jugadores: 1619 | managers en la clasificacion: 3
