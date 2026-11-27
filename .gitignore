@@ -6,3 +6,4 @@ clave*.json
 __pycache__/
 resultado_*.txt
 *.bat
+cache_repeticiones/

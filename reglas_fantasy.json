@@ -74,6 +74,16 @@
     "muerte_despido_retirada": "sale de la plantilla sin recuperar dinero"
   },
 
+  "ingresos": {
+    "_nota": "Lo que cobra cada manager al cerrarse cada jornada (en k)",
+    "fijo_por_jornada": 20,
+    "por_punto": 1.5,
+    "primas_primeros": [30, 20, 10],
+    "primas_ultimos": [15, 10, 5],
+    "_primas": "primas_primeros: 1o, 2o y 3o de la jornada. primas_ultimos: ultimo, penultimo y antepenultimo",
+    "empates": "los empatados se reparten a partes iguales las primas de los puestos que ocupan"
+  },
+
   "mercado": {
     "venta_rapida_porcentaje": 80,
     "subasta_jugadores_por_ronda": 10,
@@ -84,6 +94,20 @@
     "subasta_prorroga_activada": true,
     "subasta_prorroga_horas": 24,
     "intercambios_activados": true
+  },
+
+  "managers": {
+    "_nota": "Altas y bajas a mitad de temporada. Todo modificable por el admin.",
+    "nuevo_presupuesto": "el del manager con menor (saldo + valor de su plantilla) en ese momento",
+    "nuevo_reparto": "11 jugadores al azar entre los libres, mismas reglas que el reparto inicial",
+    "nuevo_puntos_iniciales": "cero",
+    "_opciones_puntos_iniciales": ["cero", "los_del_ultimo"],
+    "nuevo_proteccion_dias": 14,
+    "expulsado_jugadores": "quedan libres y entran en la subasta",
+    "expulsado_dinero": "desaparece",
+    "expulsado_clasificacion": "desaparece",
+    "_opciones_clasificacion": ["desaparece", "retirado_con_sus_puntos"],
+    "readmision": "solo si el admin lo permite, entra como manager nuevo"
   },
 
   "clausulas": {
@@ -98,7 +122,10 @@
   },
 
   "liga_fumbowl": {
+    "nombre": "Fumbowl 2026",
     "grupo_fumbbl": 13713,
+    "primera_jornada_que_puntua": 1,
+    "jornadas_cerradas_a_mano": [],
     "temporada_2026_torneos": [67671, 67673, 67674, 67675, 67676, 67677, 67678, 67679],
     "jornada": "la ronda N de todas las divisiones es la jornada N",
     "rondas": 13
