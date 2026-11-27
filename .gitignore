@@ -7,3 +7,4 @@ __pycache__/
 resultado_*.txt
 *.bat
 cache_repeticiones/
+cache_partidos/

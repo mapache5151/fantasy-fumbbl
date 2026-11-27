@@ -1,3 +1,4 @@
-Importacion: 2026-11-27T20:28Z
-Partidos nuevos importados: 0 (total 156)
+Importacion: 2026-11-27T20:48Z
+Reprocesando todos los partidos desde cero
+Partidos nuevos importados: 156 (total 156)
 Jugadores: 1619 | managers en la clasificacion: 50

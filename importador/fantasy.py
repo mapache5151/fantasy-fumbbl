@@ -87,6 +87,60 @@ def _reportes(rep):
             yield r
 
 
+def _turnovers(rep, equipo_de, id_local):
+    """Lista de jugadores que provocaron un turnover propio (uno por turno perdido).
+    FUMBBL no marca los turnovers: se deduce del ultimo fallo del equipo que mueve antes de que acabe el turno.
+    No cuenta: turnos que acaban en TD, expulsiones por falta (ya se cuentan aparte), rasgos negativos
+    (Really Stupid, Bone Head...: en BB2020 no son turnover) ni lanzamientos de bombas."""
+    juega_local = None
+    cand, pase, entrega, baneo = None, None, None, False
+    res = []
+    for cmd in rep.get("gameLog", {}).get("commandArray", []):
+        for r in (cmd.get("reportList") or {}).get("reports", []):
+            rid = r.get("reportId")
+            pid = r.get("playerId")
+            mueve = lambda p: juega_local is not None and p in equipo_de and (equipo_de[p] == id_local) == juega_local
+            if rid in ("dodgeRoll", "goForItRoll", "pickUpRoll", "jumpRoll", "leapRoll") and mueve(pid):
+                cand = None if r.get("successful") else pid
+            elif rid == "passRoll" and not r.get("bomb") and mueve(pid):
+                if str(r.get("passResult")).upper() == "FUMBLE":
+                    cand, pase = pid, None
+                else:
+                    pase = {"lanza": pid, "bueno": str(r.get("passResult")).upper() == "ACCURATE"}
+                    cand = pid          # si nadie la atrapa, turnover del pasador
+            elif rid == "throwTeamMateRoll" and mueve(pid):
+                cand = pid if str(r.get("passResult")).upper() == "FUMBLE" else None
+            elif rid == "handOver":
+                entrega = r.get("catcherId")
+            elif rid == "catchRoll" and not r.get("bomb"):
+                if r.get("successful"):
+                    cand = None if mueve(pid) else cand
+                    if mueve(pid):
+                        pase = entrega = None
+                elif mueve(pid):
+                    if pid == entrega:
+                        cand = pid                      # entrega no atrapada: el receptor
+                    elif pase:
+                        cand = pid if pase["bueno"] else pase["lanza"]
+            elif rid == "interceptionRoll" and r.get("successful") and pase and not r.get("bomb"):
+                cand = pase["lanza"]
+            elif rid == "injury" and r.get("skipInjuryParts") != "EVERYTHING_BUT_CAS":
+                d = r.get("defenderId")
+                if mueve(d) and r.get("injuryType") in ("block", "dropDodge", "dropGfi", "dropLeap", "dropJump"):
+                    if r.get("injuryType") != "block" or not r.get("attackerId") or r.get("attackerId") == d or not mueve(r.get("attackerId")):
+                        cand = d
+            elif rid == "referee" and r.get("foulingPlayerBanned"):
+                baneo = True
+            elif rid == "turnEnd":
+                if cand and not r.get("playerIdTouchdown") and not baneo:
+                    res.append(cand)
+                cand, pase, entrega, baneo = None, None, None, False
+        for m in (cmd.get("modelChangeList") or {}).get("modelChangeArray", []):
+            if m.get("modelChangeId") == "gameSetHomePlaying":
+                juega_local = bool(m.get("modelChangeValue"))
+    return res
+
+
 def leer_partido(rep, R):
     """Devuelve (jugadores, detalle, resumen).
     jugadores: datos de cada jugador al empezar el partido.
@@ -174,6 +228,9 @@ def leer_partido(rep, R):
             suma(ultimo_faltero, "expulsado_falta")
             suma(ultimo_faltero, "turnover_propio")
 
+    for pid in _turnovers(rep, equipo_de, g["teamHome"]["teamId"]):
+        suma(pid, "turnover_propio")
+
     muertos = []
     for h in heridas:
         est = h["estado"] or 0
@@ -204,6 +261,9 @@ def leer_partido(rep, R):
         if est == 8 and not h["regenerado"]:
             suma(atk, "extra_muerte_causada")
             suma(atk, "extra_muerte_por_subida_del_muerto", jugadores.get(h["def"], {}).get("subidas", 0))
+            victima = jugadores.get(h["def"], {})
+            if victima.get("tipo") == "Star":
+                suma(atk, "extra_muerte_star_player_por_cada_50k", int((victima.get("coste") or 0) // 50000))
     resumen = {"local": dict(equipos["local"], marcador=marcador["local"]),
                "visitante": dict(equipos["visitante"], marcador=marcador["visitante"]),
                "muertos": muertos}
