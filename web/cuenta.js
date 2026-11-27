@@ -1,4 +1,5 @@
 // Inicio de sesion, registro, unirse a la liga, panel de admin e historial (fase 2, paso 1).
+import { SECCIONES, INFO } from "./ajustes_info.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signOut, onAuthStateChanged }
   from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
@@ -42,7 +43,7 @@ const soyAdminPrincipal = () => !!(C.yo && C.liga && (C.yo.superadmin || C.liga.
 export async function recargarLiga() {
   try {
     const j = await api("liga?l=" + LIGA);
-    C.liga = j.liga; C.miembros = j.miembros; C.historial = j.historial;
+    C.liga = j.liga; C.miembros = j.miembros; C.historial = null;   // el historial se carga al abrir su pestaña
   } catch (e) { C.liga = null; C.miembros = []; C.historial = []; }
 }
 
@@ -144,11 +145,32 @@ function vistaMiLiga() {
 
 function vistaHistorial() {
   if (!C.liga) return `<div class="aviso">Esta liga todavía no está abierta.</div>`;
+  if (C.historial === null) {
+    C.historial = [];
+    api("historial?l=" + LIGA).then((j) => { C.historial = j.historial; window.pintar(); }).catch((e) => aviso(e.message));
+    return `<p class="sub">Cargando…</p>`;
+  }
   if (!C.historial.length) return `<div class="aviso">Todavía no hay acciones.</div>`;
   return `<p class="sub">Todo lo que hacen el superadmin, el admin y los co-admins queda aquí, a la vista de todos.</p>
   <div class="scroll"><table class="tabla"><thead><tr><th>Fecha</th><th>Quién</th><th>Qué</th></tr></thead><tbody>
   ${C.historial.map((h) => `<tr><td class="sub">${fecha(h.fecha)}</td><td><b>${esc(h.nick)}</b><div class="sub">${esc(h.rol)}</div></td>
     <td>${esc(h.accion)}${h.detalle ? `<div class="sub">${esc(h.detalle)}</div>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+// valores por defecto (reglas base del servidor)
+let REGLAS_BASE = null;
+api("reglas_base").then((r) => { REGLAS_BASE = r; if (estado.vista === "admin") window.pintar(); }).catch(() => {});
+// reglas base + las de la liga (lo de la liga manda)
+function mezclar(base, liga) {
+  if (!base || typeof base !== "object" || Array.isArray(base)) return liga === undefined ? base : liga;
+  const out = { ...base };
+  for (const [k, v] of Object.entries(liga || {})) out[k] = v && typeof v === "object" && !Array.isArray(v) ? mezclar(base[k], v) : v;
+  return out;
+}
+function valorBase(ruta) {
+  let o = REGLAS_BASE;
+  for (const k of ruta.split(".")) { if (o === null || o === undefined) return undefined; o = o[k]; }
+  return o;
 }
 
 // ajustes que se pueden cambiar desde el panel (valores simples)
@@ -195,9 +217,21 @@ function vistaAdmin() {
     ${jornadas.map((j) => `<div class="fila">Jornada ${j.n}: ${j.jugados}/${j.total} jugados
       ${cierres[j.n] ? `<span class="chip cerrada">cerrada a mano ${esc(cierres[j.n].replace("T", " "))}</span>${b("abrir_jornada", j.n, "Reabrir")}`
         : j.cerrada ? `<span class="chip cerrada">terminada</span>` : b("cerrar_jornada", j.n, "Dar por terminada")}</div>`).join("")}</div>
-  <div class="caja"><h3>Ajustes de la liga</h3><p class="sub">Para listas (por ejemplo primas) escribe los números separados por comas. Vacío = sin límite.</p>
-    ${ajustesPlanos(C.liga.ajustes).map(([r, v]) => `<div class="fila"><span style="flex:1">${esc(r)}</span>
-      <input data-ruta="${esc(r)}" value="${esc(Array.isArray(v) ? v.join(", ") : v ?? "")}" style="width:120px"><button class="btn sec" data-guardar="${esc(r)}">Guardar</button></div>`).join("")}</div>`;
+  <div class="caja"><h3>Ajustes de la liga</h3><p class="sub">Para listas (por ejemplo primas) escribe los números separados por comas. Los cambios quedan en el Historial.</p>
+    ${Object.entries(SECCIONES).map(([sec, titulo]) => {
+      const filas = ajustesPlanos(mezclar(REGLAS_BASE || {}, C.liga.ajustes)).filter(([r]) => r.startsWith(sec + ".") && INFO[r]);
+      if (!filas.length) return "";
+      return `<h4 style="margin:16px 0 6px;color:var(--oro)">${esc(titulo)}</h4>` + filas.map(([r, v]) => {
+        const def = valorBase(r);
+        const fmt = (x) => (Array.isArray(x) ? x.join(", ") : x === true ? "sí" : x === false ? "no" : x === null || x === undefined ? "sin límite" : x);
+        const distinto = def !== undefined && JSON.stringify(def) !== JSON.stringify(v);
+        return `<div class="fila" style="border-bottom:1px solid var(--linea);padding-bottom:6px;align-items:flex-start">
+          <div style="flex:1"><div>${esc(INFO[r])}</div><div class="sub">${esc(r)} · por defecto: <b>${esc(fmt(def))}</b>${distinto ? ` · <span style="color:var(--oro)">cambiado</span>` : ""}</div></div>
+          ${typeof v === "boolean" ? `<select data-ruta="${esc(r)}"><option value="true" ${v ? "selected" : ""}>sí</option><option value="false" ${!v ? "selected" : ""}>no</option></select>`
+            : `<input data-ruta="${esc(r)}" value="${esc(Array.isArray(v) ? v.join(", ") : v ?? "")}" style="width:110px">`}
+          <button class="btn sec" data-guardar="${esc(r)}">Guardar</button></div>`;
+      }).join("");
+    }).join("")}</div>`;
 }
 
 async function accionAdmin(acc, uid) {
@@ -232,7 +266,7 @@ window.trasPintar = () => {
   document.querySelectorAll("[data-acc]").forEach((b) => (b.onclick = () => accionAdmin(b.dataset.acc, b.dataset.uid)));
   document.querySelectorAll("[data-guardar]").forEach((b) => (b.onclick = async () => {
     const r = b.dataset.guardar;
-    const v = document.querySelector(`input[data-ruta="${CSS.escape(r)}"]`).value;
+    const v = document.querySelector(`[data-ruta="${CSS.escape(r)}"]`).value;
     try { await api("admin", { liga: LIGA, accion: "ajuste", ruta: r, valor: v }); aviso("Ajuste guardado"); await recargarLiga(); window.pintar(); }
     catch (e) { aviso(e.message); }
   }));

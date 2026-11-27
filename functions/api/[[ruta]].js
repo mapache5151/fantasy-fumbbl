@@ -1,7 +1,7 @@
 // API del fantasy: /api/<accion>. Todas las escrituras pasan por aqui (la base de datos no deja escribir desde el navegador).
 import { json, Fallo, usuario, db, estatico, ahoraIso } from "../_lib.js";
 import reglasBase from "../../reglas_fantasy.json";
-import { datosServidor, mantenimiento, convocar, pujar, venderRapido, blindar, pagarClausula, ofertar, responderOferta, verMercado, verChat, escribirChat } from "../_mercado.js";
+import { leerMapa, opMapa, datosServidor, mantenimiento, convocar, pujar, venderRapido, blindar, pagarClausula, ofertar, responderOferta, verMercado, verChat, escribirChat } from "../_mercado.js";
 
 const FICHABLES = new Set(["Regular", "Big Guy"]);
 const NICK_OK = /^[A-Za-z0-9_.\-]{2,30}$/;
@@ -13,7 +13,9 @@ export async function onRequest(context) {
     const url = new URL(request.url);
     if (request.method === "GET") {
       if (accion === "liga") return json(await verLiga(env, url.searchParams.get("l") || "fumbowl"));
+      if (accion === "reglas_base") return json(reglasBase);
       if (accion === "yo") return json(await yo(env, await usuario(request)));
+      if (accion === "historial") return json({ historial: await db.consulta(env, `ligas/${url.searchParams.get("l") || "fumbowl"}`, "historial", { orden: ["fecha", "DESCENDING"], limite: 100 }) });
       if (accion === "exportar") return json(await exportar(env, url.searchParams.get("l") || "fumbowl"));
       if (accion === "mercado") {
         let u = null;
@@ -21,7 +23,7 @@ export async function onRequest(context) {
         return json(await verMercado(context, u, url.searchParams.get("l") || "fumbowl"));
       }
       if (accion === "chat") { await usuario(request); return json(await verChat(context, url.searchParams.get("l") || "fumbowl", url.searchParams.get("desde"))); }
-      if (accion === "mantenimiento") return json(await mantenimiento(context, url.searchParams.get("l") || "fumbowl"));
+      if (accion === "mantenimiento") return json(await mantenimiento(context, url.searchParams.get("l") || "fumbowl", { forzar: url.searchParams.get("forzar") === "1" }));
       throw new Fallo("No existe", 404);
     }
     if (request.method !== "POST") throw new Fallo("Método no permitido", 405);
@@ -86,9 +88,8 @@ async function cargarLiga(env, lid) {
 
 async function verLiga(env, lid) {
   const liga = await cargarLiga(env, lid);
-  const [miembros, historial] = await Promise.all([db.lista(env, `ligas/${lid}/miembros`),
-    db.consulta(env, `ligas/${lid}`, "historial", { orden: ["fecha", "DESCENDING"], limite: 200 })]);
-  return { liga, miembros, historial };
+  const miembros = await db.lista(env, `ligas/${lid}/miembros`);
+  return { liga, miembros };
 }
 
 // lo que necesita la importacion diaria del PC para calcular la clasificacion
@@ -178,8 +179,11 @@ async function admin(context, u, b) {
     const pl = await db.leer(env, `ligas/${lid}/plantillas/${b.uid}`);
     const ops = [{ cambiar: `ligas/${lid}/miembros/${b.uid}`, datos: { estado: "expulsado", saldo: 0, readmitible: false, baja: ahoraIso() } },
       { borrar: `ligas/${lid}/plantillas/${b.uid}` }];
+    const mapa = await leerMapa(env, lid);
+    const P = { ...mapa.p };
+    for (const pid of Object.keys(P)) if (P[pid].uid === b.uid) delete P[pid];
+    ops.push(opMapa(lid, mapa, P));
     for (const pid of (pl && pl.jugadores) || []) {
-      ops.push({ borrar: `ligas/${lid}/propiedad/${pid}` });
       ops.push({ poner: `ligas/${lid}/movimientos/${db.nuevoId()}`, datos: { pid, de: b.uid, a: null, tipo: "expulsion", precio: 0, fecha: ahoraIso() } });
     }
     const co = (liga.coadmins || []).filter((x) => x !== b.uid);
@@ -236,11 +240,18 @@ async function admin(context, u, b) {
     const ruta = String(b.ruta || "").split(".");
     if (ruta.length < 2 || ruta.some((x) => !/^[a-z_0-9]+$/.test(x))) throw new Fallo("Ajuste no válido");
     const ajustes = JSON.parse(JSON.stringify(liga.ajustes || {}));
+    // valor de las reglas base (por si la liga se creo antes de que existiera ese ajuste)
+    let base = reglasBase;
+    for (const k2 of ruta) base = base && typeof base === "object" ? base[k2] : undefined;
     let obj = ajustes;
-    for (const k of ruta.slice(0, -1)) { if (typeof obj[k] !== "object" || obj[k] === null) throw new Fallo("Ajuste no válido"); obj = obj[k]; }
+    for (const k of ruta.slice(0, -1)) {
+      if (obj[k] === undefined && base !== undefined) obj[k] = {};
+      if (typeof obj[k] !== "object" || obj[k] === null) throw new Fallo("Ajuste no válido");
+      obj = obj[k];
+    }
     const k = ruta[ruta.length - 1];
-    if (!(k in obj) || k.startsWith("_")) throw new Fallo("Ese ajuste no existe");
-    const antes = obj[k];
+    if (k.startsWith("_") || (!(k in obj) && base === undefined)) throw new Fallo("Ese ajuste no existe");
+    const antes = k in obj ? obj[k] : base;
     let valor = b.valor;
     if (typeof antes === "number" || antes === null) { valor = valor === "" || valor === null ? null : Number(valor); if (valor !== null && !isFinite(valor)) throw new Fallo("Tiene que ser un número"); }
     else if (typeof antes === "boolean") valor = valor === true || valor === "true";
@@ -290,9 +301,9 @@ async function repartir(context, lid, liga, m) {
   const { env } = context;
   const aj = liga.ajustes || reglasBase;
   const jugadores = (await datosServidor(context)).J;
-  const [miembros, propiedad, plantillas] = await Promise.all([
-    db.lista(env, `ligas/${lid}/miembros`), db.lista(env, `ligas/${lid}/propiedad`), db.lista(env, `ligas/${lid}/plantillas`)]);
-  const ocupados = new Set(propiedad.map((x) => x._id));
+  const [miembros, mapa, plantillas] = await Promise.all([
+    db.lista(env, `ligas/${lid}/miembros`), leerMapa(env, lid), db.lista(env, `ligas/${lid}/plantillas`)]);
+  const ocupados = new Set(Object.keys(mapa.p));
   const coste = (pid) => ((jugadores[pid] && jugadores[pid].coste) || 0) / 1000;
 
   // presupuesto: 1000k si no hay nadie; si no, el del manager con menos saldo + valor de plantilla
@@ -340,11 +351,13 @@ async function repartir(context, lid, liga, m) {
     { poner: `ligas/${lid}/plantillas/${m.uid}`, datos: { jugadores: pids, convocados: pids.slice(0, 11) } },
     { poner: `ligas/${lid}/alineaciones/${db.nuevoId()}`, datos: { uid: m.uid, convocados: pids.slice(0, 11), fecha } },
   ];
+  const P = { ...mapa.p };
   for (const pid of pids) {
     // los jugadores del reparto no llegan protegidos
-    ops.push({ poner: `ligas/${lid}/propiedad/${pid}`, datos: { uid: m.uid, desde: fecha, blindaje: 0, protegido_hasta: null, origen: "reparto" }, soloSiNoExiste: true });
+    P[pid] = { uid: m.uid, desde: fecha, blindaje: 0, protegido_hasta: null, origen: "reparto" };
     ops.push({ poner: `ligas/${lid}/movimientos/${db.nuevoId()}`, datos: { pid, de: null, a: m.uid, tipo: "reparto", precio: coste(pid), fecha } });
   }
+  ops.push(opMapa(lid, mapa, P));
   return { ops, jugadores: pids, coste: total, presupuesto, saldo, jornada_alta: jornadaAlta };
 }
 

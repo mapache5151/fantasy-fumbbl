@@ -177,7 +177,8 @@
     "proteccion_dias": 14,
     "sin_revancha_dias": 28,
     "maximo_proteccion": "toda la temporada",
-    "primeras_2_semanas": "sin clausulas; si traspasos e intercambios pactados y venta rapida"
+    "primeras_2_semanas": "sin clausulas; si traspasos e intercambios pactados y venta rapida",
+    "dias_sin_clausulas_al_inicio": 14
   },
   "liga_fumbowl": {
     "nombre": "Fumbowl 2026",

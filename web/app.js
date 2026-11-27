@@ -168,9 +168,17 @@ function ordenarPor(clave) {
   pintar();
 }
 
+function vistaContacto() {
+  return `<div class="caja"><h3>Contacto</h3>
+    <p>Cualquier bug, duda o sugerencia, podéis contactarme:</p>
+    <p>📧 Correo: <a href="mailto:mapache515yt@gmail.com" style="color:var(--oro)">mapache515yt@gmail.com</a></p>
+    <p>💬 Discord: <b>mapache515 #7018</b></p>
+    <p>Si quieres añadir tu liga de FUMBBL a la web, también puedes contactarme por ahí.</p></div>`;
+}
+
 function pintar() {
   document.querySelectorAll("#pestanas button").forEach((b) => b.classList.toggle("activo", b.dataset.v === estado.vista));
-  const v = { clasificacion: vistaClasificacion, jornadas: vistaJornadas, plantillas: vistaPlantillas, jugadores: vistaJugadores, ...(window.VISTAS || {}) }[estado.vista] || vistaClasificacion;
+  const v = { clasificacion: vistaClasificacion, jornadas: vistaJornadas, plantillas: vistaPlantillas, jugadores: vistaJugadores, contacto: vistaContacto, ...(window.VISTAS || {}) }[estado.vista] || vistaClasificacion;
   $("#vista").innerHTML = v();
   document.querySelectorAll("tr[data-m]").forEach((tr) => tr.addEventListener("click", () => { estado.manager = tr.dataset.m; estado.vista = "plantillas"; pintar(); }));
   const sj = $("#selJornada"); if (sj) sj.onchange = () => { estado.jornada = sj.value; pintar(); };

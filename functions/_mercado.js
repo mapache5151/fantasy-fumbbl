@@ -106,100 +106,133 @@ function sinJugadores(pl, fuera, entran = []) {
   return { jugadores: ((pl && pl.jugadores) || []).filter((x) => !f.has(x)).concat(entran), convocados: ((pl && pl.convocados) || []).filter((x) => !f.has(x)), convocatorias: conv };
 }
 
+// ---------- propiedad: un solo documento por liga con el dueño de cada jugador ----------
+// ligas/{lid}/resumen/propiedad = { p: { pid: { uid, desde, blindaje, protegido_hasta, revancha_uid, revancha_hasta, origen } } }
+export async function leerMapa(env, lid) {
+  const d = await db.leer(env, `ligas/${lid}/resumen/propiedad`);
+  if (d) return { p: d.p || {}, _ut: d._ut };
+  // primera vez: se construye a partir de la coleccion antigua (un documento por jugador)
+  const lista = await db.lista(env, `ligas/${lid}/propiedad`);
+  const p = {};
+  for (const x of lista) { const { _id, _ut, ...resto } = x; p[_id] = resto; }
+  return { p, _ut: null, _nuevo: true };
+}
+export function opMapa(lid, mapa, p) {
+  const op = { poner: `ligas/${lid}/resumen/propiedad`, datos: { p } };
+  if (mapa._nuevo) op.soloSiNoExiste = true; else op.version = mapa._ut;
+  return op;
+}
+const CONFLICTO = "Ha cambiado algo a la vez. Recarga e inténtalo de nuevo";
+
 const jornadaCerrada = (X, n) => !!((X.liga.cierres || {})[n] || ((X.clas.jornadas || []).find((j) => j.n === Number(n)) || {}).cerrada);
 
 // ---------------- mantenimiento: muertes, anulaciones, cierre de subastas, nueva ronda ----------------
-export async function mantenimiento(context, lid) {
+// Solo trabaja cuando hace falta: cuando termina alguna subasta o la ronda, o cuando hay datos nuevos de la importacion.
+export async function mantenimiento(context, lid, { forzar = false } = {}) {
   const X = await contexto(context, lid);
   const { env } = X;
-  const [propiedad, plantillas, miembros, subastas] = await Promise.all([
-    db.lista(env, ruta(X, "propiedad")), db.lista(env, ruta(X, "plantillas")), db.lista(env, ruta(X, "miembros")), db.lista(env, ruta(X, "subastas"))]);
-  const M = Object.fromEntries(miembros.map((m) => [m.uid, m]));
-  const PL = Object.fromEntries(plantillas.map((p) => [p._id, p]));
-  const saldo = {};   // cambios de saldo por uid
-  const suma = (uid, k) => { if (uid && M[uid]) saldo[uid] = r1((saldo[uid] || 0) + k); };
-  const ops = [];
-  const fuera = new Set();   // jugadores que salen de plantilla
-  const informe = [];
+  const ahora = ahoraIso();
+  const mant = X.liga.mant || {};
+  const datos = String(X.clas.actualizado || "");
+  if (!forzar && mant.proximo && ahora < mant.proximo && mant.datos === datos) return { ok: true, saltado: true };
+
+  const [mapa, subastas] = await Promise.all([leerMapa(env, lid), db.lista(env, ruta(X, "subastas"))]);
+  const P = { ...mapa.p };
+  let mapaCambia = !!mapa._nuevo;
+  const ops = [], informe = [];
+  const saldo = {};
+  const suma = (uid, k) => { if (uid) saldo[uid] = r1((saldo[uid] || 0) + k); };
+  const fuera = {};            // uid -> jugadores que salen de su plantilla
+  const entran = {};           // uid -> jugadores que entran
+  const salir = (uid, pid) => { (fuera[uid] = fuera[uid] || []).push(pid); };
+
+  // repartos antiguos (antes llegaban protegidos): se les quita la proteccion
+  for (const [pid, p] of Object.entries(P)) if (!p.origen && p.protegido_hasta) { P[pid] = { ...p, protegido_hasta: null, origen: "reparto" }; mapaCambia = true; }
 
   // 1) muertos, despedidos y retirados: salen sin devolver dinero; se anulan las operaciones posteriores a la muerte
-  const bajas = propiedad.filter((p) => X.J[p._id] && X.J[p._id].estado !== "activo");
+  const bajas = Object.keys(P).filter((pid) => X.J[pid] && X.J[pid].estado !== "activo");
   if (bajas.length) {
     const movs = await db.lista(env, ruta(X, "movimientos"));
-    for (const p of bajas) {
-      const j = X.J[p._id];
-      const muerte = X.muertes[p._id] || null;
+    for (const pid of bajas) {
+      const j = X.J[pid], muerte = X.muertes[pid] || null;
       if (muerte) {
-        for (const mv of movs.filter((x) => x.pid === p._id && !x.anulado && x.fecha > muerte)) {
+        for (const mv of movs.filter((x) => x.pid === pid && !x.anulado && x.fecha > muerte)) {
           if (mv.tipo === "subasta" || mv.tipo === "reparto") suma(mv.a, mv.precio || 0);
           else if (mv.tipo === "venta") suma(mv.de, -(mv.precio || 0));
-          else if (mv.tipo === "clausula" || mv.tipo === "traspaso" || mv.tipo === "intercambio") { suma(mv.a, mv.precio || 0); suma(mv.de, -(mv.recibido ?? mv.precio ?? 0)); }
+          else if (["clausula", "traspaso", "intercambio"].includes(mv.tipo)) { suma(mv.a, mv.precio || 0); suma(mv.de, -(mv.recibido ?? mv.precio ?? 0)); }
           ops.push({ cambiar: ruta(X, `movimientos/${mv._id}`), datos: { anulado: true, anulado_por: "muerte" } });
           informe.push(`anulada ${mv.tipo} de ${j.nombre}`);
         }
       }
-      fuera.add(p._id);
-      ops.push({ borrar: ruta(X, `propiedad/${p._id}`) });
-      ops.push(mov(X, { pid: p._id, de: p.uid, a: null, tipo: "baja_" + j.estado, precio: 0 }));
+      salir(P[pid].uid, pid);
+      ops.push(mov(X, { pid, de: P[pid].uid, a: null, tipo: "baja_" + j.estado, precio: 0 }));
+      delete P[pid];
+      mapaCambia = true;
     }
   }
-  // repartos antiguos (antes llegaban protegidos): se les quita la proteccion
-  for (const p of propiedad) if (!p.origen && p.protegido_hasta) ops.push({ cambiar: ruta(X, `propiedad/${p._id}`), datos: { protegido_hasta: null, origen: "reparto" } });
-
-  // jugadores muertos en una subasta abierta: se cancela
-  for (const s of subastas) if (X.J[s._id] && X.J[s._id].estado !== "activo") { ops.push({ borrar: ruta(X, `subastas/${s._id}`) }); s._fuera = true; }
+  // jugadores que ya no estan activos en una subasta abierta: se cancela
+  const vivas = [];
+  for (const s of subastas) {
+    if (X.J[s._id] && X.J[s._id].estado !== "activo") ops.push({ borrar: ruta(X, `subastas/${s._id}`) });
+    else vivas.push(s);
+  }
 
   // 2) subastas terminadas
-  const ahora = ahoraIso();
+  const terminadas = vivas.filter((s) => s.fin <= ahora);
+  const ganadores = [...new Set(terminadas.map((s) => s.pujador).filter(Boolean))];
+  const conSaldo = [...new Set([...ganadores, ...Object.keys(saldo)])];
+  const conPlantilla = [...new Set([...ganadores, ...Object.keys(fuera)])];
+  const [miembros, plantillas] = await Promise.all([
+    Promise.all(conSaldo.map((uid) => db.leer(env, ruta(X, `miembros/${uid}`)))),
+    Promise.all(conPlantilla.map((uid) => db.leer(env, ruta(X, `plantillas/${uid}`))))]);
+  const M = Object.fromEntries(conSaldo.map((uid, i) => [uid, miembros[i]]).filter(([, m]) => m));
+  const PL = Object.fromEntries(conPlantilla.map((uid, i) => [uid, plantillas[i] || { jugadores: [] }]));
   const comprometido = {};
-  for (const s of subastas) if (!s._fuera && s.pujador && s.fin > ahora) comprometido[s.pujador] = (comprometido[s.pujador] || 0) + s.puja;
-  for (const s of subastas.filter((x) => !x._fuera && x.fin <= ahora)) {
+  for (const s of vivas) if (s.pujador && s.fin > ahora) comprometido[s.pujador] = (comprometido[s.pujador] || 0) + s.puja;
+  for (const s of terminadas) {
     ops.push({ borrar: ruta(X, `subastas/${s._id}`), version: s._ut });
     const g = s.pujador && M[s.pujador];
-    const plG = g && (PL[g.uid] || { jugadores: [] });
-    if (g && g.estado === "aprobado" && disponible(X, g) + (saldo[g.uid] || 0) - (comprometido[g.uid] || 0) >= s.puja && !propiedad.find((p) => p._id === s._id)
-        && !comprobarLimites(X, g, plG.jugadores || [], [s._id])) {
+    const actuales = g ? ((PL[g.uid].jugadores || []).filter((x) => !(fuera[g.uid] || []).includes(x)).concat(entran[g.uid] || [])) : [];
+    if (g && g.estado === "aprobado" && !P[s._id] && disponible(X, g) + (saldo[g.uid] || 0) - (comprometido[g.uid] || 0) >= s.puja && !comprobarLimites(X, g, actuales, [s._id])) {
       suma(g.uid, -s.puja);
-      ops.push({ poner: ruta(X, `propiedad/${s._id}`), datos: { uid: g.uid, desde: ahora, origen: "subasta" }, soloSiNoExiste: true });
+      P[s._id] = { uid: g.uid, desde: ahora, blindaje: 0, protegido_hasta: null, origen: "subasta" };
+      mapaCambia = true;
+      (entran[g.uid] = entran[g.uid] || []).push(s._id);
       ops.push(mov(X, { pid: s._id, de: null, a: g.uid, tipo: "subasta", precio: s.puja }));
-      const pl = PL[g.uid] || (PL[g.uid] = { _id: g.uid, jugadores: [], convocados: [], convocatorias: {} });
-      pl.jugadores = [...(pl.jugadores || []), s._id];
-      pl._cambiada = true;
       informe.push(`${g.nick} gana la subasta de ${X.J[s._id] ? X.J[s._id].nombre : s._id} por ${s.puja}k`);
     }
   }
+  for (const uid of conPlantilla) if ((fuera[uid] || []).length || (entran[uid] || []).length)
+    ops.push({ poner: ruta(X, `plantillas/${uid}`), datos: sinJugadores(PL[uid], fuera[uid] || [], entran[uid] || []) });
+  for (const [uid, k] of Object.entries(saldo)) if (k && M[uid]) ops.push({ cambiar: ruta(X, `miembros/${uid}`), datos: { saldo: r1((M[uid].saldo || 0) + k) }, version: M[uid]._ut });
+  if (mapaCambia) ops.push(opMapa(lid, mapa, P));
 
-  // plantillas afectadas por bajas
-  for (const pl of Object.values(PL)) {
-    const antes = (pl.jugadores || []).length;
-    pl.jugadores = (pl.jugadores || []).filter((pid) => !fuera.has(pid));
-    if (pl.jugadores.length !== antes) pl._cambiada = true;
-    if (pl._cambiada) { const n = sinJugadores(pl, fuera); ops.push({ poner: ruta(X, `plantillas/${pl._id}`), datos: { ...n, jugadores: pl.jugadores } }); }
-  }
-  for (const [uid, k] of Object.entries(saldo)) if (k) ops.push({ cambiar: ruta(X, `miembros/${uid}`), datos: { saldo: r1((M[uid].saldo || 0) + k) }, version: M[uid]._ut });
-
-  // 3) nueva ronda de subasta
-  const mer = X.liga.mercado || {};
+  // 3) nueva ronda de subasta si ha terminado la anterior
+  const mer = { ...(X.liga.mercado || {}) };
   const mc = X.aj.mercado || {};
+  const abiertas = vivas.filter((s) => s.fin > ahora);
+  const nuevas = [];
   if (!mer.fin_ronda || mer.fin_ronda <= ahora) {
-    const ocupados = new Set(propiedad.map((p) => p._id));
-    for (const s of subastas) if (!s._fuera && s.fin > ahora) ocupados.add(s._id);
-    const libres = Object.keys(X.J).filter((pid) => X.fichable(pid) && !ocupados.has(pid) && !fuera.has(pid) && X.precio(pid) > 0);
+    const ocupados = new Set([...Object.keys(P), ...abiertas.map((s) => s._id)]);
+    const libres = Object.keys(X.J).filter((pid) => X.fichable(pid) && !ocupados.has(pid) && X.precio(pid) > 0);
     const n = Math.min(Number(mc.subasta_jugadores_por_ronda || 10), libres.length);
     const fin = sumarDias(ahora, Number(mc.subasta_dias_por_ronda || 14));
     for (let i = 0; i < n; i++) {
       const k = i + (crypto.getRandomValues(new Uint32Array(1))[0] % (libres.length - i));
       [libres[i], libres[k]] = [libres[k], libres[i]];
       const pid = libres[i];
+      nuevas.push(fin);
       ops.push({ poner: ruta(X, `subastas/${pid}`), datos: { pid, ronda: (mer.ronda || 0) + 1, salida: Math.ceil(X.precio(pid) * Number(mc.subasta_precio_salida_porcentaje || 85) / 100),
         puja: 0, pujador: null, pujador_nick: null, fin, inicio: ahora }, soloSiNoExiste: true });
     }
-    ops.unshift({ cambiar: `ligas/${lid}`, datos: { mercado: { ronda: (mer.ronda || 0) + 1, fin_ronda: fin, inicio_ronda: ahora } }, version: X.liga._ut });
+    Object.assign(mer, { ronda: (mer.ronda || 0) + 1, fin_ronda: fin, inicio_ronda: ahora });
     informe.push(`nueva ronda de subasta con ${n} jugadores`);
   }
-  if (ops.length) {
-    try { await db.lote(env, ops); } catch (e) { if (e.status !== 409) throw e; return { ok: false, conflicto: true }; }
-  }
+  // proxima vez que hara falta trabajar: la subasta que antes termine o el fin de la ronda
+  const proximo = [mer.fin_ronda, ...abiertas.map((s) => s.fin), ...nuevas].filter(Boolean).sort()[0] || sumarDias(ahora, 1);
+  ops.push({ cambiar: `ligas/${lid}`, datos: { mercado: mer, mant: { proximo, datos } }, version: X.liga._ut });
+  try { await db.lote(env, ops); } catch (e) { if (e.status !== 409) throw e; return { ok: false, conflicto: true }; }
+  X.liga.mercado = mer;
   return { ok: true, informe };
 }
 
@@ -261,22 +294,23 @@ export async function venderRapido(context, u, b) {
   const X = await contexto(context, b.liga);
   const m = await miembroActivo(X, u.uid);
   const pid = String(b.pid);
-  const p = await db.leer(X.env, ruta(X, `propiedad/${pid}`));
+  const mapa = await leerMapa(X.env, X.lid);
+  const p = mapa.p[pid];
   if (!p || p.uid !== u.uid) throw new Fallo("Ese jugador no es tuyo");
   if (protegido(p) || sinRevancha(p)) throw new Fallo("Ese jugador está protegido y todavía no se puede vender");
   const mc = X.aj.mercado || {};
   if (mc.venta_rapida_toda_la_temporada === false && !enPrimerasSemanas(X)) throw new Fallo("La venta rápida solo está permitida al inicio de la temporada");
   const cobro = r1(X.precio(pid) * Number(mc.venta_rapida_porcentaje || 80) / 100);
   const pl = await db.leer(X.env, ruta(X, `plantillas/${u.uid}`));
-  const npl = sinJugadores(pl, [pid]);
+  const P = { ...mapa.p }; delete P[pid];
   try {
     await db.lote(X.env, [
-      { borrar: ruta(X, `propiedad/${pid}`), version: p._ut },
-      { poner: ruta(X, `plantillas/${u.uid}`), datos: npl },
+      opMapa(X.lid, mapa, P),
+      { poner: ruta(X, `plantillas/${u.uid}`), datos: sinJugadores(pl, [pid]) },
       { cambiar: ruta(X, `miembros/${u.uid}`), datos: { saldo: r1((m.saldo || 0) + cobro) }, version: m._ut },
       mov(X, { pid, de: u.uid, a: null, tipo: "venta", precio: cobro }),
     ]);
-  } catch (e) { if (e.status === 409) throw new Fallo("Ha cambiado algo a la vez. Recarga e inténtalo de nuevo"); throw e; }
+  } catch (e) { if (e.status === 409) throw new Fallo(CONFLICTO); throw e; }
   return { ok: true, cobro };
 }
 
@@ -287,14 +321,15 @@ export async function blindar(context, u, b) {
   const pid = String(b.pid);
   const k = r1(Number(b.k));
   if (!(k > 0)) throw new Fallo("Escribe cuánto quieres invertir");
-  const p = await db.leer(X.env, ruta(X, `propiedad/${pid}`));
+  const mapa = await leerMapa(X.env, X.lid);
+  const p = mapa.p[pid];
   if (!p || p.uid !== u.uid) throw new Fallo("Ese jugador no es tuyo");
   if (disponible(X, m) < k) throw new Fallo("No tienes tanto dinero");
   const coste = Number((X.aj.clausulas || {}).blindaje_coste_por_k_subido || 0.5);
   const sube = r1(k / coste);
   try {
     await db.lote(X.env, [
-      { cambiar: ruta(X, `propiedad/${pid}`), datos: { blindaje: r1((p.blindaje || 0) + sube) }, version: p._ut },
+      opMapa(X.lid, mapa, { ...mapa.p, [pid]: { ...p, blindaje: r1((p.blindaje || 0) + sube) } }),
       { cambiar: ruta(X, `miembros/${u.uid}`), datos: { saldo: r1((m.saldo || 0) - k) }, version: m._ut },
     ]);
   } catch (e) { if (e.status === 409) throw new Fallo("Ha cambiado algo a la vez. Recarga e inténtalo de nuevo"); throw e; }
@@ -309,7 +344,8 @@ export async function pagarClausula(context, u, b) {
   if (enPrimerasSemanas(X)) throw new Fallo("En las primeras semanas de la temporada no se pueden pagar cláusulas");
   const comprador = await miembroActivo(X, u.uid);
   const pid = String(b.pid);
-  const p = await db.leer(X.env, ruta(X, `propiedad/${pid}`));
+  const mapa = await leerMapa(X.env, X.lid);
+  const p = mapa.p[pid];
   if (!p) throw new Fallo("Ese jugador no tiene dueño");
   if (p.uid === u.uid) throw new Fallo("Ya es tuyo");
   if (protegido(p)) throw new Fallo("Ese jugador está protegido");
@@ -326,8 +362,8 @@ export async function pagarClausula(context, u, b) {
   const ahora = ahoraIso();
   try {
     await db.lote(X.env, [
-      { poner: ruta(X, `propiedad/${pid}`), datos: { uid: u.uid, desde: ahora, blindaje: 0, origen: "clausula", protegido_hasta: sumarDias(ahora, Number(c.proteccion_dias ?? 14)),
-        revancha_uid: p.uid, revancha_hasta: sumarDias(ahora, Number(c.sin_revancha_dias ?? 28)) }, version: p._ut },
+      opMapa(X.lid, mapa, { ...mapa.p, [pid]: { uid: u.uid, desde: ahora, blindaje: 0, origen: "clausula", protegido_hasta: sumarDias(ahora, Number(c.proteccion_dias ?? 14)),
+        revancha_uid: p.uid, revancha_hasta: sumarDias(ahora, Number(c.sin_revancha_dias ?? 28)) } }),
       { poner: ruta(X, `plantillas/${p.uid}`), datos: sinJugadores(plA, [pid]) },
       { poner: ruta(X, `plantillas/${u.uid}`), datos: sinJugadores(plB, [], [pid]) },
       { cambiar: ruta(X, `miembros/${u.uid}`), datos: { saldo: r1((comprador.saldo || 0) - precio) }, version: comprador._ut },
@@ -347,6 +383,9 @@ export async function ofertar(context, u, b) {
   const doy = [...new Set((b.doy || []).map(String))], pido = [...new Set((b.pido || []).map(String))];
   const dinero = r1(Number(b.dinero) || 0);   // > 0: pago yo; < 0: paga el otro
   if (!doy.length && !pido.length) throw new Fallo("La oferta tiene que incluir algún jugador");
+  // las dos partes tienen que dar algo (jugadores o dinero)
+  if (!doy.length && !(dinero > 0)) throw new Fallo("Tienes que ofrecer algo a cambio: algún jugador o dinero");
+  if (!pido.length && !(dinero < 0)) throw new Fallo(`Tienes que pedir algo a ${otro.nick}: algún jugador o dinero`);
   if (doy.length && pido.length === 0 && dinero >= 0 && (X.aj.mercado || {}).intercambios_activados === false) throw new Fallo("Intercambios desactivados");
   if (doy.length && pido.length && (X.aj.mercado || {}).intercambios_activados === false) throw new Fallo("Los intercambios están desactivados en esta liga");
   await validarOferta(X, { de: u.uid, para: otro.uid, doy, pido, dinero }, yo, otro);
@@ -356,8 +395,8 @@ export async function ofertar(context, u, b) {
 }
 
 async function validarOferta(X, o, de, para) {
-  const props = await Promise.all([...o.doy, ...o.pido].map((pid) => db.leer(X.env, ruta(X, `propiedad/${pid}`))));
-  const P = Object.fromEntries([...o.doy, ...o.pido].map((pid, i) => [pid, props[i]]));
+  const mapa = await leerMapa(X.env, X.lid);
+  const P = mapa.p;
   for (const pid of o.doy) { if (!P[pid] || P[pid].uid !== o.de) throw new Fallo(`${nombre(X, pid)} ya no es de ${de.nick}`); }
   for (const pid of o.pido) { if (!P[pid] || P[pid].uid !== o.para) throw new Fallo(`${nombre(X, pid)} ya no es de ${para.nick}`); }
   for (const pid of [...o.doy, ...o.pido]) if (protegido(P[pid]) || sinRevancha(P[pid])) throw new Fallo(`${nombre(X, pid)} está protegido y no se puede traspasar`);
@@ -368,7 +407,7 @@ async function validarOferta(X, o, de, para) {
   if (l2) throw new Fallo(`${para.nick}: ${l2}`);
   if (o.dinero > 0 && disponible(X, de) < o.dinero) throw new Fallo(`${de.nick} no tiene ${o.dinero}k`);
   if (o.dinero < 0 && disponible(X, para) < -o.dinero) throw new Fallo(`${para.nick} no tiene ${-o.dinero}k`);
-  return P;
+  return mapa;
 }
 const nombre = (X, pid) => (X.J[pid] ? X.J[pid].nombre : pid);
 
@@ -385,7 +424,8 @@ export async function responderOferta(context, u, b) {
   }
   if (r !== "aceptar") throw new Fallo("Respuesta no válida");
   const [de, para] = await Promise.all([miembroActivo(X, o.de), miembroActivo(X, o.para)]);
-  const P = await validarOferta(X, o, de, para);
+  const mapa = await validarOferta(X, o, de, para);
+  const P2 = { ...mapa.p };
   const [plDe, plPara] = await Promise.all([db.leer(X.env, ruta(X, `plantillas/${o.de}`)), db.leer(X.env, ruta(X, `plantillas/${o.para}`))]);
   const ahora = ahoraIso();
   const tipo = o.doy.length && o.pido.length ? "intercambio" : "traspaso";
@@ -400,13 +440,14 @@ export async function responderOferta(context, u, b) {
   const pagaPorCadaPido = o.pido.length ? Math.max(o.dinero, 0) / o.pido.length : 0;
   const pagaPorCadaDoy = o.doy.length ? Math.max(-o.dinero, 0) / o.doy.length : 0;
   for (const pid of o.doy) {
-    ops.push({ poner: ruta(X, `propiedad/${pid}`), datos: { uid: o.para, desde: ahora, blindaje: 0, origen: tipo, protegido_hasta: sumarDias(ahora, proteccion) }, version: P[pid]._ut });
+    P2[pid] = { uid: o.para, desde: ahora, blindaje: 0, origen: tipo, protegido_hasta: sumarDias(ahora, proteccion) };
     ops.push(mov(X, { pid, de: o.de, a: o.para, tipo, precio: r1(pagaPorCadaDoy), recibido: r1(pagaPorCadaDoy), grupo }));
   }
   for (const pid of o.pido) {
-    ops.push({ poner: ruta(X, `propiedad/${pid}`), datos: { uid: o.de, desde: ahora, blindaje: 0, origen: tipo, protegido_hasta: sumarDias(ahora, proteccion) }, version: P[pid]._ut });
+    P2[pid] = { uid: o.de, desde: ahora, blindaje: 0, origen: tipo, protegido_hasta: sumarDias(ahora, proteccion) };
     ops.push(mov(X, { pid, de: o.para, a: o.de, tipo, precio: r1(pagaPorCadaPido), recibido: r1(pagaPorCadaPido), grupo }));
   }
+  ops.push(opMapa(X.lid, mapa, P2));
   if (o.dinero) {
     ops.push({ cambiar: ruta(X, `miembros/${o.de}`), datos: { saldo: r1((de.saldo || 0) - o.dinero) }, version: de._ut });
     ops.push({ cambiar: ruta(X, `miembros/${o.para}`), datos: { saldo: r1((para.saldo || 0) + o.dinero) }, version: para._ut });
@@ -420,12 +461,12 @@ export async function verMercado(context, u, lid) {
   await mantenimiento(context, lid).catch(() => null);
   const X = await contexto(context, lid);
   const { env } = X;
-  const [subastas, movs, propiedad] = await Promise.all([
+  const [subastas, movs, mapa] = await Promise.all([
     db.lista(env, ruta(X, "subastas")),
-    db.consulta(env, `ligas/${lid}`, "movimientos", { orden: ["fecha", "DESCENDING"], limite: 60 }),
-    db.lista(env, ruta(X, "propiedad"))]);
+    db.consulta(env, `ligas/${lid}`, "movimientos", { orden: ["fecha", "DESCENDING"], limite: 25 }),
+    leerMapa(env, lid)]);
   const out = { mercado: X.liga.mercado || {}, subastas: subastas.sort((a, b) => (a.fin < b.fin ? -1 : 1)), movimientos: movs,
-    propiedad: Object.fromEntries(propiedad.map((p) => [p._id, { uid: p.uid, clausula: precioClausula(X, p._id, p), protegido_hasta: p.protegido_hasta || null,
+    propiedad: Object.fromEntries(Object.entries(mapa.p).map(([pid, p]) => [pid, { uid: p.uid, clausula: precioClausula(X, pid, p), protegido_hasta: p.protegido_hasta || null,
       revancha_uid: p.revancha_uid || null, revancha_hasta: p.revancha_hasta || null, blindaje: p.blindaje || 0 }])),
     primeras_semanas: enPrimerasSemanas(X), jornada_actual: jornadaActual(X) };
   if (u) {

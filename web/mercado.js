@@ -263,6 +263,8 @@ window.trasPintarMercado = () => {
     eo.onclick = () => {
       const o = leerOferta();
       if (!o.doy.length && !o.pido.length) return aviso("Marca algún jugador");
+      if (!o.doy.length && !(o.dinero > 0)) return aviso("Tienes que ofrecer algo a cambio: algún jugador o dinero que pagues tú");
+      if (!o.pido.length && !(o.dinero < 0)) return aviso(`Tienes que pedir algo a ${nickDe(M.rival)}: algún jugador o dinero que pague él`);
       if (confirm(`¿Enviar la oferta a ${nickDe(M.rival)}?`)) hacer("ofertar", { para: M.rival, ...o }, () => "Oferta enviada");
     };
   }

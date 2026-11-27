@@ -90,6 +90,7 @@ def importar_partidos(R, partidos, jugadores):
             for pid in resumen.get("pierden_proximo", []):
                 if pid in jugadores and isinstance(ronda, int):
                     jugadores[pid]["pierde_jornada"] = max(jugadores[pid].get("pierde_jornada") or 0, ronda + 1)
+                    jugadores[pid]["pierde_jornadas"] = sorted(set(jugadores[pid].get("pierde_jornadas") or []) | {ronda + 1})
             for pid in resumen["muertos"]:
                 if pid in jugadores:
                     jugadores[pid]["estado"] = "muerto"
@@ -196,7 +197,9 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
             for jor, cuando, c in alins.get(uid, []):
                 if jor <= r and cuando <= f and (mejor is None or (jor, cuando) > mejor):
                     mejor, conv = (jor, cuando), c
-            valido = lambda p: dueno_uid(p, f) == uid and not (p in muerte and muerte[p] < f)
+            # no valen: los que ya no son suyos, los muertos y los lesionados que se pierden esta jornada
+            valido = lambda p: (dueno_uid(p, f) == uid and not (p in muerte and muerte[p] < f)
+                                and r not in (jugadores.get(p, {}).get("pierde_jornadas") or []))
             xi = [p for p in conv if valido(p)][:titulares]
             if len(xi) < titulares:
                 banca = sorted((p for p in candidatos[uid] if p not in xi and valido(p)),
