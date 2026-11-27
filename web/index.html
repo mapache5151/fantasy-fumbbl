@@ -5,15 +5,50 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FUMBBL Fantasy</title>
 <style>
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #1B2A41; color: #E8ECF2; font-family: system-ui, sans-serif; text-align: center; }
-  h1 { color: #C8962E; margin-bottom: .3em; }
-  p { color: #B9C2D0; }
+  :root { --fondo:#141c2b; --panel:#1B2A41; --linea:#2c3d58; --texto:#E8ECF2; --suave:#9aa7ba; --oro:#C8962E; --verde:#4caf7a; --rojo:#e06c5c; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--fondo); color:var(--texto); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size:15px; }
+  header { background:var(--panel); border-bottom:2px solid var(--oro); padding:14px 18px; display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 16px; }
+  header h1 { margin:0; font-size:20px; color:var(--oro); letter-spacing:.5px; }
+  header .liga { color:var(--texto); font-weight:600; }
+  header .act { color:var(--suave); font-size:13px; margin-left:auto; }
+  nav { display:flex; gap:4px; padding:10px 14px 0; overflow-x:auto; background:var(--panel); }
+  nav button { background:none; border:none; color:var(--suave); padding:10px 14px; font-size:15px; cursor:pointer; border-bottom:3px solid transparent; white-space:nowrap; }
+  nav button.activo { color:var(--texto); border-bottom-color:var(--oro); font-weight:600; }
+  main { max-width:1000px; margin:0 auto; padding:16px 12px 40px; }
+  .aviso { background:var(--panel); border-left:4px solid var(--oro); padding:12px 14px; border-radius:6px; margin-bottom:14px; color:var(--suave); }
+  .controles { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:12px; align-items:center; }
+  select, input { background:var(--panel); color:var(--texto); border:1px solid var(--linea); border-radius:6px; padding:8px 10px; font-size:15px; }
+  .tabla { width:100%; border-collapse:collapse; background:var(--panel); border-radius:8px; overflow:hidden; }
+  .tabla th, .tabla td { padding:9px 10px; text-align:left; border-bottom:1px solid var(--linea); }
+  .tabla th { color:var(--suave); font-weight:600; font-size:13px; text-transform:uppercase; letter-spacing:.3px; }
+  .tabla td.num, .tabla th.num { text-align:right; font-variant-numeric: tabular-nums; }
+  .tabla tr.clic { cursor:pointer; } .tabla tr.clic:hover td { background:#22344f; }
+  .sub { color:var(--suave); font-size:13px; }
+  .chip { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; font-weight:600; }
+  .chip.muerto { background:var(--rojo); color:#fff; } .chip.despedido { background:#7a6a4f; color:#fff; }
+  .chip.cerrada { background:var(--verde); color:#0d1a12; } .chip.abierta { background:var(--oro); color:#1b1306; }
+  .pos { color:var(--oro); font-weight:700; }
+  .neg { color:var(--rojo); }
+  .scroll { overflow-x:auto; }
+  footer { text-align:center; color:var(--suave); font-size:12px; padding:20px; }
+  @media (max-width:640px) { .ocultar-movil { display:none; } .tabla th, .tabla td { padding:8px 6px; } }
 </style>
 </head>
 <body>
-  <main>
-    <h1>FUMBBL Fantasy</h1>
-    <p>En construcción. Proyecto de fans, no oficial.</p>
-  </main>
+<header>
+  <h1>FUMBBL FANTASY</h1>
+  <span class="liga" id="liga"></span>
+  <span class="act" id="act"></span>
+</header>
+<nav id="pestanas">
+  <button data-v="clasificacion" class="activo">Clasificación</button>
+  <button data-v="jornadas">Jornadas</button>
+  <button data-v="plantillas">Plantillas</button>
+  <button data-v="jugadores">Jugadores</button>
+</nav>
+<main id="vista"><p class="sub">Cargando…</p></main>
+<footer>Proyecto de fans, no oficial. No está afiliado a Games Workshop ni a FUMBBL. Datos de fumbbl.com.</footer>
+<script src="app.js"></script>
 </body>
 </html>
