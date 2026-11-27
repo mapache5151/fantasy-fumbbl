@@ -142,21 +142,34 @@ def leer_partido(rep, R):
 
     heridas, ultima_de = [], {}
     ultimo_faltero = None
+    ultimo_actor = None          # jugador que esta haciendo la accion (para empujones al publico y bombas)
+    tipo_forzado = {}            # defensor -> tipo real (p. ej. vomito que FUMBBL anota como "block")
     for r in _reportes(rep):
         rid = r.get("reportId")
         if rid == "playerAction":
+            ultimo_actor = r.get("actingPlayerId") or ultimo_actor
             if str(r.get("playerAction", "")).lower().startswith("foul"):
                 ultimo_faltero = r.get("actingPlayerId")
+        elif rid in ("projectileVomit", "stab", "chainsaw", "ballAndChain") and r.get("defenderId"):
+            tipo_forzado[r["defenderId"]] = rid
+            if r.get("playerId"):
+                ultimo_actor = r.get("playerId")
         elif rid == "injury" and r.get("skipInjuryParts") != "EVERYTHING_BUT_CAS":
-            h = {"def": r.get("defenderId"), "atk": r.get("attackerId"), "tipo": r.get("injuryType"),
-                 "estado": r.get("injury"), "si": r.get("seriousInjury")}
+            d = r.get("defenderId")
+            tipo = tipo_forzado.pop(d, None) or r.get("injuryType")
+            atk = r.get("attackerId")
+            if not atk and tipo in ("crowdpush", "bomb") and ultimo_actor != d:
+                atk = ultimo_actor   # quien empujo al publico o lanzo la bomba
+            h = {"def": d, "atk": atk, "tipo": tipo, "estado": r.get("injury"), "si": r.get("seriousInjury"),
+                 "regenerado": False}
             heridas.append(h)
-            ultima_de[h["def"]] = h
+            ultima_de[d] = h
         elif rid == "apothecaryChoice" and r.get("playerId") in ultima_de:
             h = ultima_de[r["playerId"]]
             h["estado"], h["si"] = r.get("playerState"), r.get("seriousInjury")
-        elif rid == "skillUse" and r.get("skill") == "Regeneration" and r.get("used") and r.get("playerId") in ultima_de:
-            ultima_de[r["playerId"]]["estado"] = 0
+        elif ((rid == "regenerationRoll" and r.get("successful")) or
+              (rid == "skillUse" and r.get("skill") == "Regeneration" and r.get("used"))) and r.get("playerId") in ultima_de:
+            ultima_de[r["playerId"]]["regenerado"] = True
         elif rid == "referee" and r.get("foulingPlayerBanned") and ultimo_faltero:
             suma(ultimo_faltero, "expulsado_falta")
             suma(ultimo_faltero, "turnover_propio")
@@ -170,7 +183,10 @@ def leer_partido(rep, R):
         cat = ("placaje" if tipo in tipos["placaje"] else "falta" if tipo in tipos["falta"]
                else None if tipo in tipos["caida_propia_sin_atacante"] else "otros_medios")
         grave = est == 7 and any(x in str(h["si"]) for x in LESIONES_PERMANENTES)
-        if est in (6, 7):
+        if h["regenerado"]:
+            # se regenero: la victima no sufre nada; el atacante cuenta la baja pero sin extras
+            grave = False
+        elif est in (6, 7):
             suma(h["def"], "sufrir_lesion_grave" if grave else "sufrir_lesion")
         elif est == 8:
             suma(h["def"], "morir")
@@ -185,7 +201,7 @@ def leer_partido(rep, R):
         suma(atk, {"placaje": "baja_causada_placaje", "falta": "baja_causada_falta"}.get(cat, "baja_causada_otros_medios"))
         if grave:
             suma(atk, "extra_lesion_grave_causada")
-        if est == 8:
+        if est == 8 and not h["regenerado"]:
             suma(atk, "extra_muerte_causada")
             suma(atk, "extra_muerte_por_subida_del_muerto", jugadores.get(h["def"], {}).get("subidas", 0))
     resumen = {"local": dict(equipos["local"], marcador=marcador["local"]),

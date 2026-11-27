@@ -164,6 +164,14 @@ def main():
     R = F.reglas()
     partidos = F.cargar_json(os.path.join(F.DATOS, "partidos.json"), {})
     jugadores = F.cargar_json(os.path.join(F.DATOS, "jugadores.json"), {})
+    if "--reprocesar" in sys.argv:
+        # recalcula todos los partidos con el codigo actual (las repeticiones ya estan descargadas)
+        partidos = {}
+        for v in jugadores.values():
+            if v.get("estado") == "muerto":
+                v["estado"] = "activo"
+                v.pop("baja_en", None)
+        log("Reprocesando todos los partidos desde cero")
     ok = True
     try:
         calendario = importar_partidos(R, partidos, jugadores)
