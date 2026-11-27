@@ -83,6 +83,8 @@ def importar_partidos(R, partidos, jugadores):
                     jugadores[pid]["estado"] = "muerto"
                     jugadores[pid]["baja_en"] = mid
             nuevos += 1
+            if nuevos % 10 == 0:
+                print(f"  ... {nuevos} partidos nuevos", flush=True)
     log(f"Partidos nuevos importados: {nuevos} (total {len(partidos)})")
     return {str(r): {"jugados": c[0], "total": c[1]} for r, c in sorted(calendario.items(), key=lambda x: (x[0] is None, x[0]))}
 

@@ -43,16 +43,27 @@ def get(url, binario=False):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Encoding": "identity"})
     for intento in range(4):
         try:
-            with urllib.request.urlopen(req, timeout=90) as r:
-                datos = r.read()
+            with urllib.request.urlopen(req, timeout=60) as r:
+                # limite total de 2 minutos aunque el servidor mande los datos con cuentagotas
+                trozos, limite = [], time.time() + 120
+                while True:
+                    t = r.read(65536)
+                    if not t:
+                        break
+                    trozos.append(t)
+                    if time.time() > limite:
+                        raise TimeoutError("descarga demasiado lenta")
+            datos = b"".join(trozos)
             return datos if binario else json.loads(datos)
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None
+            print(f"  ! HTTP {e.code} en {url} (reintento {intento + 1})", flush=True)
             time.sleep(5 * (intento + 1))
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            print(f"  ! {type(e).__name__} en {url} (reintento {intento + 1})", flush=True)
             time.sleep(5 * (intento + 1))
-    print(f"  ! no se pudo descargar {url}")
+    print(f"  ! no se pudo descargar {url}", flush=True)
     return None
 
 
