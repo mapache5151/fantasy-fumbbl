@@ -1,0 +1,194 @@
+"""Funciones comunes del FUMBBL Fantasy: descargas, lectura de repeticiones y puntuacion."""
+import gzip
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from collections import Counter
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATOS = os.path.join(RAIZ, "web", "datos")
+CACHE = os.path.join(RAIZ, "cache_repeticiones")
+API = "https://fumbbl.com/api"
+UA = "FantasyFUMBBL/1.0 (importador diario, peticiones lentas)"
+PAUSA = 0.5
+COSTE_SUBIDA = 20000           # aproximacion: cada habilidad ganada suma 20k al precio
+TIPOS_FICHABLES = {"Regular", "Big Guy"}
+LESIONES_PERMANENTES = ("(-MA)", "(-ST)", "(-AG)", "(-PA)", "(-AV)")
+
+
+def cargar_json(ruta, defecto=None):
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, ValueError):
+        return defecto
+
+
+def guardar_json(ruta, datos):
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    tmp = ruta + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(datos, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, ruta)
+
+
+def reglas():
+    return cargar_json(os.path.join(RAIZ, "reglas_fantasy.json"))
+
+
+def get(url, binario=False):
+    time.sleep(PAUSA)
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Encoding": "identity"})
+    for intento in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=90) as r:
+                datos = r.read()
+            return datos if binario else json.loads(datos)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            time.sleep(5 * (intento + 1))
+        except Exception:  # noqa: BLE001
+            time.sleep(5 * (intento + 1))
+    print(f"  ! no se pudo descargar {url}")
+    return None
+
+
+def repeticion(rid):
+    os.makedirs(CACHE, exist_ok=True)
+    ruta = os.path.join(CACHE, f"{rid}.gz")
+    if not os.path.exists(ruta):
+        datos = get(f"{API}/replay/get/{rid}/gz", binario=True)
+        if not datos or datos[:2] != b"\x1f\x8b":
+            return None
+        with open(ruta, "wb") as f:
+            f.write(datos)
+    with open(ruta, "rb") as f:
+        return json.loads(gzip.decompress(f.read()))
+
+
+def _reportes(rep):
+    for cmd in (rep.get("gameLog") or {}).get("commandArray", []):
+        rl = cmd.get("reportList") or {}
+        for r in rl.get("reports", []) if isinstance(rl, dict) else []:
+            yield r
+
+
+def leer_partido(rep, R):
+    """Devuelve (jugadores, detalle, resumen).
+    jugadores: datos de cada jugador al empezar el partido.
+    detalle: {pid: {accion: veces}} con las claves de reglas['puntos'].
+    resumen: marcador, equipos y muertes del partido."""
+    tipos = R["tipos_de_herida"]
+    g = rep["game"]
+    equipo_de, jugadores = {}, {}
+    equipos = {}
+    for lado, clave in (("local", "teamHome"), ("visitante", "teamAway")):
+        eq = g[clave]
+        equipos[lado] = {"id": eq["teamId"], "nombre": eq.get("teamName"), "raza": eq.get("race"),
+                         "entrenador": eq.get("coach")}
+        pos = {p.get("positionId"): p for p in eq.get("roster", {}).get("positionArray", [])}
+        for j in eq.get("playerArray", []):
+            pid = j["playerId"]
+            equipo_de[pid] = eq["teamId"]
+            pp = pos.get(j.get("positionId"), {})
+            extra = len(set(j.get("skillArray") or []) - set(pp.get("skillArray") or []))
+            jugadores[pid] = {"nombre": j.get("playerName"), "equipo": eq["teamId"], "equipo_nombre": eq.get("teamName"),
+                              "raza": eq.get("race"), "posicion": pp.get("positionName"), "tipo": j.get("playerType"),
+                              "coste": (pp.get("cost") or 0) + extra * COSTE_SUBIDA, "subidas": extra}
+    detalle = {}
+
+    def suma(pid, clave, n=1):
+        if n and pid in jugadores:
+            detalle.setdefault(pid, Counter())[clave] += n
+
+    gr = g.get("gameResult") or {}
+    marcador = {}
+    for lado, clave in (("local", "teamResultHome"), ("visitante", "teamResultAway")):
+        tr = gr.get(clave) or {}
+        marcador[lado] = tr.get("score", 0)
+        for p in tr.get("playerResults", []):
+            pid = p.get("playerId")
+            if (p.get("turnsPlayed") or 0) > 0:
+                suma(pid, "jugar_partido")
+            suma(pid, "touchdown", p.get("touchdowns") or 0)
+            suma(pid, "pase_completado", p.get("completions") or 0)
+            suma(pid, "intercepcion", p.get("interceptions") or 0)
+            suma(pid, "desvio", p.get("deflections") or 0)
+            suma(pid, "mvp", p.get("playerAwards") or 0)
+            if "secret" in str(p.get("sendToBoxReason") or "").lower():
+                suma(pid, "expulsado_arma_secreta")
+    ganador = None if marcador["local"] == marcador["visitante"] else ("local" if marcador["local"] > marcador["visitante"] else "visitante")
+    for lado, clave in (("local", "teamResultHome"), ("visitante", "teamResultAway")):
+        for p in (gr.get(clave) or {}).get("playerResults", []):
+            if (p.get("turnsPlayed") or 0) > 0:
+                if ganador == lado:
+                    suma(p["playerId"], "victoria_equipo")
+                elif ganador is None:
+                    suma(p["playerId"], "empate_equipo")
+
+    heridas, ultima_de = [], {}
+    ultimo_faltero = None
+    for r in _reportes(rep):
+        rid = r.get("reportId")
+        if rid == "playerAction":
+            if str(r.get("playerAction", "")).lower().startswith("foul"):
+                ultimo_faltero = r.get("actingPlayerId")
+        elif rid == "injury" and r.get("skipInjuryParts") != "EVERYTHING_BUT_CAS":
+            h = {"def": r.get("defenderId"), "atk": r.get("attackerId"), "tipo": r.get("injuryType"),
+                 "estado": r.get("injury"), "si": r.get("seriousInjury")}
+            heridas.append(h)
+            ultima_de[h["def"]] = h
+        elif rid == "apothecaryChoice" and r.get("playerId") in ultima_de:
+            h = ultima_de[r["playerId"]]
+            h["estado"], h["si"] = r.get("playerState"), r.get("seriousInjury")
+        elif rid == "skillUse" and r.get("skill") == "Regeneration" and r.get("used") and r.get("playerId") in ultima_de:
+            ultima_de[r["playerId"]]["estado"] = 0
+        elif rid == "referee" and r.get("foulingPlayerBanned") and ultimo_faltero:
+            suma(ultimo_faltero, "expulsado_falta")
+            suma(ultimo_faltero, "turnover_propio")
+
+    muertos = []
+    for h in heridas:
+        est = h["estado"] or 0
+        if est < 5:
+            continue
+        tipo = h["tipo"]
+        cat = ("placaje" if tipo in tipos["placaje"] else "falta" if tipo in tipos["falta"]
+               else None if tipo in tipos["caida_propia_sin_atacante"] else "otros_medios")
+        grave = est == 7 and any(x in str(h["si"]) for x in LESIONES_PERMANENTES)
+        if est in (6, 7):
+            suma(h["def"], "sufrir_lesion_grave" if grave else "sufrir_lesion")
+        elif est == 8:
+            suma(h["def"], "morir")
+            muertos.append(h["def"])
+        atk = h["atk"]
+        if not atk or not cat or equipo_de.get(atk) == equipo_de.get(h["def"]):
+            continue
+        if est == 5:
+            if cat in ("placaje", "falta"):
+                suma(atk, f"ko_causado_{cat}")
+            continue
+        suma(atk, {"placaje": "baja_causada_placaje", "falta": "baja_causada_falta"}.get(cat, "baja_causada_otros_medios"))
+        if grave:
+            suma(atk, "extra_lesion_grave_causada")
+        if est == 8:
+            suma(atk, "extra_muerte_causada")
+            suma(atk, "extra_muerte_por_subida_del_muerto", jugadores.get(h["def"], {}).get("subidas", 0))
+    resumen = {"local": dict(equipos["local"], marcador=marcador["local"]),
+               "visitante": dict(equipos["visitante"], marcador=marcador["visitante"]),
+               "muertos": muertos}
+    return jugadores, {pid: dict(c) for pid, c in detalle.items()}, resumen
+
+
+def puntos(detalle, R):
+    """Puntos de un jugador a partir de su detalle y la tabla de puntos actual."""
+    P = R["puntos"]
+    total = 0.0
+    for clave, n in (detalle or {}).items():
+        v = P.get(clave)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            total += v * n
+    return round(total, 2)
