@@ -49,8 +49,9 @@ export async function recargarLiga() {
 }
 
 async function recargarTodo() {
-  C.yo = C.user ? await api("yo").catch(() => null) : null;
-  await recargarLiga();
+  // las dos peticiones a la vez: la cuenta y la liga no dependen una de otra
+  const [yo] = await Promise.all([C.user ? api("yo").catch(() => null) : null, recargarLiga()]);
+  C.yo = yo;
   pintarCabecera();
   ponerPestanas();
   if (C.liga && C.liga.nombre) { const ln = document.getElementById("liga"); if (ln) ln.textContent = C.liga.nombre; }

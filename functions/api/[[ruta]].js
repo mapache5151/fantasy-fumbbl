@@ -2,7 +2,7 @@
 import { json, Fallo, usuario, db, estatico, ahoraIso, guardarUso, usoHoy, LIMITES } from "../_lib.js";
 import reglasBase from "../../reglas_fantasy.json";
 import { avisar, enviarPendientes, verAvisos, avisosLeidos, guardarToken } from "../_avisos.js";
-import { leerMapa, opMapa, datosServidor, mantenimiento, convocar, pujar, venderRapido, blindar, pagarClausula, ofertar, responderOferta, verMercado, verChat, escribirChat } from "../_mercado.js";
+import { anularOfertas, leerMapa, opMapa, datosServidor, mantenimiento, convocar, pujar, venderRapido, blindar, pagarClausula, ofertar, responderOferta, verMercado, verChat, escribirChat } from "../_mercado.js";
 
 const FICHABLES = new Set(["Regular", "Big Guy"]);
 const NICK_OK = /^[A-Za-z0-9_.\-]{2,30}$/;
@@ -221,6 +221,7 @@ async function admin(context, u, b) {
     const co = (liga.coadmins || []).filter((x) => x !== b.uid);
     if (co.length !== (liga.coadmins || []).length) ops.push({ cambiar: `ligas/${lid}`, datos: { coadmins: co } });
     ops.push({ cambiar: `ligas/${lid}`, datos: { n_managers: Math.max(0, (liga.n_managers || 1) - 1) } });
+    await anularOfertas(context, env, lid, ops, { uid: b.uid, pids: (pl && pl.jugadores) || [], motivo: `${m.nick} ha sido expulsado de la liga` });
     ops.push(apunte(lid, u, nick, rol, "expulsó a " + m.nick, `Sus ${((pl && pl.jugadores) || []).length} jugadores quedan libres; su dinero y su clasificación desaparecen.`));
     await db.lote(env, ops);
     return { ok: true };

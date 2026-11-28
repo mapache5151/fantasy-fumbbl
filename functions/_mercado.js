@@ -165,7 +165,19 @@ export async function mantenimiento(context, lid, { forzar = false } = {}) {
           else if (mv.tipo === "venta") suma(mv.de, -(mv.precio || 0));
           else if (["clausula", "traspaso", "intercambio"].includes(mv.tipo)) { suma(mv.a, mv.precio || 0); suma(mv.de, -(mv.recibido ?? mv.precio ?? 0)); }
           ops.push({ cambiar: ruta(X, `movimientos/${mv._id}`), datos: { anulado: true, anulado_por: "muerte" } });
+          mv.anulado = true;
           informe.push(`anulada ${mv.tipo} de ${j.nombre}`);
+          // traspaso o intercambio con varios jugadores: se deshace entero (los demas jugadores vuelven a su dueno anterior)
+          if (mv.grupo) for (const otro of movs.filter((x) => x.grupo === mv.grupo && x._id !== mv._id && !x.anulado)) {
+            if (!P[otro.pid] || P[otro.pid].uid !== otro.a || bajas.includes(otro.pid)) continue;   // ya se ha movido otra vez: se deja
+            suma(otro.a, otro.precio || 0); suma(otro.de, -(otro.recibido ?? otro.precio ?? 0));
+            P[otro.pid] = { uid: otro.de, desde: ahora, blindaje: 0, protegido_hasta: null, origen: "devuelto" };
+            salir(otro.a, otro.pid); (entran[otro.de] = entran[otro.de] || []).push(otro.pid);
+            ops.push({ cambiar: ruta(X, `movimientos/${otro._id}`), datos: { anulado: true, anulado_por: "muerte" } });
+            otro.anulado = true;
+            avisar(context, ops, otro.de, lid, `${nomJ(X, otro.pid)} vuelve a tu equipo: ${j.nombre} murió antes del ${mv.tipo} y la operación se ha deshecho`, "baja");
+            informe.push(`deshecho ${mv.tipo}: ${nomJ(X, otro.pid)} vuelve`);
+          }
         }
       }
       // despedidos o retirados: se devuelve un porcentaje de su precio (los muertos no devuelven nada)
@@ -182,6 +194,7 @@ export async function mantenimiento(context, lid, { forzar = false } = {}) {
       mapaCambia = true;
     }
   }
+  if (bajas.length) await anularOfertas(context, env, lid, ops, { pids: bajas, motivo: `${bajas.map((p) => nomJ(X, p)).join(", ")} ya no ${bajas.length > 1 ? "están" : "está"} disponible (muerte o despido en FUMBBL)` });
   // jugadores que ya no estan activos en una subasta abierta: se cancela
   const vivas = [];
   for (const s of subastas) {
@@ -193,7 +206,7 @@ export async function mantenimiento(context, lid, { forzar = false } = {}) {
   const terminadas = vivas.filter((s) => s.fin <= ahora);
   const ganadores = [...new Set(terminadas.map((s) => s.pujador).filter(Boolean))];
   const conSaldo = [...new Set([...ganadores, ...Object.keys(saldo)])];
-  const conPlantilla = [...new Set([...ganadores, ...Object.keys(fuera)])];
+  const conPlantilla = [...new Set([...ganadores, ...Object.keys(fuera), ...Object.keys(entran)])];
   const [miembros, plantillas] = await Promise.all([
     Promise.all(conSaldo.map((uid) => db.leer(env, ruta(X, `miembros/${uid}`)))),
     Promise.all(conPlantilla.map((uid) => db.leer(env, ruta(X, `plantillas/${uid}`))))]);
@@ -304,6 +317,8 @@ export async function pujar(context, u, b) {
   return { ok: true, fin, prorroga: fin !== s.fin };
 }
 
+async function opsAnular(context, X, opciones) { const ops = []; await anularOfertas(context, X.env, X.lid, ops, opciones); return ops; }
+
 // ---------------- venta rapida ----------------
 export async function venderRapido(context, u, b) {
   const X = await contexto(context, b.liga);
@@ -324,6 +339,7 @@ export async function venderRapido(context, u, b) {
       { poner: ruta(X, `plantillas/${u.uid}`), datos: sinJugadores(pl, [pid]) },
       { cambiar: ruta(X, `miembros/${u.uid}`), datos: { saldo: r1((m.saldo || 0) + cobro) }, version: m._ut },
       mov(X, { pid, de: u.uid, a: null, tipo: "venta", precio: cobro }),
+      ...(await opsAnular(context, X, { pids: [pid], motivo: `${nomJ(X, pid)} se ha vendido` })),
     ]);
   } catch (e) { if (e.status === 409) throw new Fallo(CONFLICTO); throw e; }
   return { ok: true, cobro };
@@ -384,6 +400,7 @@ export async function pagarClausula(context, u, b) {
       { cambiar: ruta(X, `miembros/${u.uid}`), datos: { saldo: r1((comprador.saldo || 0) - precio) }, version: comprador._ut },
       { cambiar: ruta(X, `miembros/${p.uid}`), datos: { saldo: r1((vendedor.saldo || 0) + recibido) }, version: vendedor._ut },
       mov(X, { pid, de: p.uid, a: u.uid, tipo: "clausula", precio, recibido }),
+      ...(await opsAnular(context, X, { pids: [pid], motivo: `${comprador.nick} ha pagado la cláusula de ${nomJ(X, pid)}` })),
     ];
     avisar(context, opsC, p.uid, X.lid, `${comprador.nick} ha pagado la cláusula de ${nomJ(X, pid)} (${precio}k) y ahora es suyo. Recibes ${recibido}k`, "clausula");
     await db.lote(X.env, opsC);
@@ -391,33 +408,69 @@ export async function pagarClausula(context, u, b) {
   return { ok: true, precio, a: vendedor.nick };
 }
 
+
+// ---------------- ofertas pendientes que dejan de tener sentido ----------------
+// Se anulan las ofertas pendientes en las que aparece alguno de estos jugadores (o este manager), y se avisa a las dos partes.
+export async function anularOfertas(context, env, lid, ops, { pids = [], uid = null, motivo = "", excepto = null }) {
+  const S = new Set(pids.map(String));
+  if (!S.size && !uid) return 0;
+  const pend = await db.consulta(env, `ligas/${lid}`, "ofertas", { filtros: [["estado", "==", "pendiente"]] });
+  let n = 0;
+  for (const o of pend) {
+    if (o._id === excepto) continue;
+    if (!(uid && (o.de === uid || o.para === uid)) && ![...(o.doy || []), ...(o.pido || [])].some((p) => S.has(String(p)))) continue;
+    ops.push({ cambiar: `ligas/${lid}/ofertas/${o._id}`, datos: { estado: "anulada", motivo, respondida: ahoraIso() } });
+    avisar(context, ops, o.de, lid, `Tu oferta a ${o.para_nick} se ha anulado: ${motivo}`, "oferta");
+    avisar(context, ops, o.para, lid, `La oferta de ${o.de_nick} se ha anulado: ${motivo}`, "oferta");
+    n++;
+  }
+  return n;
+}
+
 // ---------------- ofertas: traspaso (dinero por jugadores) e intercambio (jugadores y dinero) ----------------
+const limpiarMensaje = (t) => String(t || "").replace(/\s+/g, " ").trim().slice(0, 300);
+const conMensaje = (texto, msj) => (msj ? `${texto} · «${msj}»` : texto);
+
 export async function ofertar(context, u, b) {
   const X = await contexto(context, b.liga);
   const yo = await miembroActivo(X, u.uid);
   const otro = await miembroActivo(X, String(b.para)).catch(() => { throw new Fallo("Ese manager no está en la liga"); });
-  if (otro.uid === u.uid) throw new Fallo("No puedes hacerte una oferta a ti mismo");
+  const ops = await crearOferta(context, X, yo, otro, b, { aviso: "te ofrece" });
+  await db.lote(X.env, ops);
+  return { ok: true, id: ops[0].poner.split("/").pop() };
+}
+
+// Prepara (sin guardar) una oferta nueva de "yo" a "otro". Comprueba todo lo necesario.
+async function crearOferta(context, X, yo, otro, b, { aviso, contraofertaDe = null }) {
+  if (otro.uid === yo.uid) throw new Fallo("No puedes hacerte una oferta a ti mismo");
   const doy = [...new Set((b.doy || []).map(String))], pido = [...new Set((b.pido || []).map(String))];
   const dinero = r1(Number(b.dinero) || 0);   // > 0: pago yo; < 0: paga el otro
+  const mensaje = limpiarMensaje(b.mensaje);
   if (!doy.length && !pido.length) throw new Fallo("La oferta tiene que incluir algún jugador");
   // las dos partes tienen que dar algo (jugadores o dinero)
   if (!doy.length && !(dinero > 0)) throw new Fallo("Tienes que ofrecer algo a cambio: algún jugador o dinero");
   if (!pido.length && !(dinero < 0)) throw new Fallo(`Tienes que pedir algo a ${otro.nick}: algún jugador o dinero`);
-  if (doy.length && pido.length === 0 && dinero >= 0 && (X.aj.mercado || {}).intercambios_activados === false) throw new Fallo("Intercambios desactivados");
   if (doy.length && pido.length && (X.aj.mercado || {}).intercambios_activados === false) throw new Fallo("Los intercambios están desactivados en esta liga");
-  await validarOferta(X, { de: u.uid, para: otro.uid, doy, pido, dinero }, yo, otro);
+  // no se puede repetir una oferta con los mismos jugadores (solo cambiando el dinero): hay que cancelar la anterior
+  const clave = (a, b2) => [...a].map(String).sort().join(",") + "|" + [...b2].map(String).sort().join(",");
+  const mias = await db.consulta(X.env, `ligas/${X.lid}`, "ofertas", { filtros: [["de", "==", yo.uid]] });
+  if (mias.some((x) => x.estado === "pendiente" && x.para === otro.uid && clave(x.doy || [], x.pido || []) === clave(doy, pido)))
+    throw new Fallo("Ya tienes una oferta pendiente con esos mismos jugadores. Si quieres cambiar el dinero, cancela antes la anterior");
+  await validarOferta(X, { de: yo.uid, para: otro.uid, doy, pido, dinero }, yo, otro);
   const id = db.nuevoId();
-  const opsO = [{ poner: ruta(X, `ofertas/${id}`), datos: { de: u.uid, de_nick: yo.nick, para: otro.uid, para_nick: otro.nick, doy, pido, dinero, estado: "pendiente", fecha: ahoraIso() } }];
+  const ops = [{ poner: ruta(X, `ofertas/${id}`), datos: { de: yo.uid, de_nick: yo.nick, para: otro.uid, para_nick: otro.nick, doy, pido, dinero,
+    mensaje: mensaje || null, contraoferta_de: contraofertaDe, estado: "pendiente", fecha: ahoraIso() } }];
   const da = [...doy.map((p) => nomJ(X, p)), ...(dinero > 0 ? [dinero + "k"] : [])].join(" + ");
   const pide = [...pido.map((p) => nomJ(X, p)), ...(dinero < 0 ? [-dinero + "k"] : [])].join(" + ");
-  avisar(context, opsO, otro.uid, X.lid, `${yo.nick} te ofrece ${da} por ${pide}`, "oferta");
-  await db.lote(X.env, opsO);
-  return { ok: true, id };
+  avisar(context, ops, otro.uid, X.lid, conMensaje(`${yo.nick} ${aviso} ${da} por ${pide}`, mensaje), "oferta");
+  return ops;
 }
 
 async function validarOferta(X, o, de, para) {
   const mapa = await leerMapa(X.env, X.lid);
   const P = mapa.p;
+  for (const pid of [...o.doy, ...o.pido]) if (X.J[pid] && X.J[pid].estado !== "activo")
+    throw new Fallo(`${nombre(X, pid)} ${X.J[pid].estado === "muerto" ? "ha muerto" : "ya no juega en FUMBBL"}: la operación se cancela`);
   for (const pid of o.doy) { if (!P[pid] || P[pid].uid !== o.de) throw new Fallo(`${nombre(X, pid)} ya no es de ${de.nick}`); }
   for (const pid of o.pido) { if (!P[pid] || P[pid].uid !== o.para) throw new Fallo(`${nombre(X, pid)} ya no es de ${para.nick}`); }
   for (const pid of [...o.doy, ...o.pido]) if (protegido(P[pid]) || sinRevancha(P[pid])) throw new Fallo(`${nombre(X, pid)} está protegido frente a traspasos`);
@@ -437,12 +490,21 @@ export async function responderOferta(context, u, b) {
   const o = await db.leer(X.env, ruta(X, `ofertas/${b.id}`));
   if (!o || o.estado !== "pendiente") throw new Fallo("Esa oferta ya no está pendiente");
   const r = String(b.respuesta);
+  const msj = limpiarMensaje(b.mensaje);
   if (r === "cancelar") { if (o.de !== u.uid) throw new Fallo("No es tu oferta", 403); }
   else if (o.para !== u.uid) throw new Fallo("Esa oferta no es para ti", 403);
   if (r === "rechazar" || r === "cancelar") {
-    const opsR = [{ cambiar: ruta(X, `ofertas/${o._id}`), datos: { estado: r === "rechazar" ? "rechazada" : "cancelada", respondida: ahoraIso() }, version: o._ut }];
-    if (r === "rechazar") avisar(context, opsR, o.de, X.lid, `${o.para_nick} ha rechazado tu oferta`, "oferta");
+    const opsR = [{ cambiar: ruta(X, `ofertas/${o._id}`), datos: { estado: r === "rechazar" ? "rechazada" : "cancelada", respondida: ahoraIso(), respuesta_mensaje: msj || null }, version: o._ut }];
+    if (r === "rechazar") avisar(context, opsR, o.de, X.lid, conMensaje(`${o.para_nick} ha rechazado tu oferta`, msj), "oferta");
     await db.lote(X.env, opsR);
+    return { ok: true };
+  }
+  // contraoferta: la oferta original queda como "contraofertada" y se crea una nueva en sentido contrario
+  if (r === "contraofertar") {
+    const [yo, otro] = await Promise.all([miembroActivo(X, o.para), miembroActivo(X, o.de)]);
+    const ops = await crearOferta(context, X, yo, otro, b, { aviso: "te hace una contraoferta:", contraofertaDe: o._id });
+    ops.push({ cambiar: ruta(X, `ofertas/${o._id}`), datos: { estado: "contraofertada", respondida: ahoraIso() }, version: o._ut });
+    try { await db.lote(X.env, ops); } catch (e) { if (e.status === 409) throw new Fallo(CONFLICTO); throw e; }
     return { ok: true };
   }
   if (r !== "aceptar") throw new Fallo("Respuesta no válida");
@@ -455,7 +517,7 @@ export async function responderOferta(context, u, b) {
   const proteccion = Number((X.aj.clausulas || {}).proteccion_dias ?? 14);
   const nDe = sinJugadores(plDe, o.doy, o.pido), nPara = sinJugadores(plPara, o.pido, o.doy);
   const ops = [
-    { cambiar: ruta(X, `ofertas/${o._id}`), datos: { estado: "aceptada", respondida: ahora }, version: o._ut },
+    { cambiar: ruta(X, `ofertas/${o._id}`), datos: { estado: "aceptada", respondida: ahora, respuesta_mensaje: msj || null }, version: o._ut },
     { poner: ruta(X, `plantillas/${o.de}`), datos: nDe }, { poner: ruta(X, `plantillas/${o.para}`), datos: nPara },
   ];
   const grupo = db.nuevoId();
@@ -475,7 +537,9 @@ export async function responderOferta(context, u, b) {
     ops.push({ cambiar: ruta(X, `miembros/${o.de}`), datos: { saldo: r1((de.saldo || 0) - o.dinero) }, version: de._ut });
     ops.push({ cambiar: ruta(X, `miembros/${o.para}`), datos: { saldo: r1((para.saldo || 0) + o.dinero) }, version: para._ut });
   }
-  avisar(context, ops, o.de, X.lid, `${o.para_nick} ha aceptado tu oferta`, "oferta");
+  avisar(context, ops, o.de, X.lid, conMensaje(`${o.para_nick} ha aceptado tu oferta`, msj), "oferta");
+  await anularOfertas(context, X.env, X.lid, ops, { pids: [...o.doy, ...o.pido], excepto: o._id,
+    motivo: `${[...o.doy, ...o.pido].map((p) => nomJ(X, p)).join(", ")} ya ha cambiado de equipo` });
   try { await db.lote(X.env, ops); } catch (e) { if (e.status === 409) throw new Fallo("Ha cambiado algo a la vez. Recarga e inténtalo de nuevo"); throw e; }
   return { ok: true };
 }
@@ -503,7 +567,7 @@ export async function verMercado(context, u, lid) {
       out.yo = { uid: u.uid, nick: m.nick, saldo: m.saldo, disponible: disponible(X, m), plantilla: pl || { jugadores: [], convocados: [], convocatorias: {} },
         cementerio: muertos.map((x) => ({ pid: x.pid, fecha: x.fecha })),
         comprometido: r1(subastas.filter((s) => s.pujador === u.uid && s.fin > ahoraIso()).reduce((a, s) => a + s.puja, 0)),
-        ofertas: [...de, ...para].filter((o) => o.estado === "pendiente" || o.respondida > sumarDias(ahoraIso(), -7)).sort((a, b) => (a.fecha < b.fecha ? 1 : -1)) };
+        ofertas: [...de, ...para].sort((a, b) => ((a.respondida || a.fecha) < (b.respondida || b.fecha) ? 1 : -1)).slice(0, 60) };
     }
   }
   return out;

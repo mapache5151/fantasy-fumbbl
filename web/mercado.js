@@ -75,6 +75,7 @@ function vistaMiEquipo() {
   const puntuaron = new Set((yoClas.puntuaron || {})[jor.n] || []);
   const pj = (pid) => (((window.D.pts || {})[pid] || {})[jor.n]);
   const ofertas = yo.ofertas || [];
+  const pendientes = ofertas.filter((o) => o.estado === "pendiente"), historial = ofertas.filter((o) => o.estado !== "pendiente");
   return `<div class="caja"><h3>${esc(yo.nick)}</h3>
     <p>Dinero disponible: <b>${k(yo.disponible)}</b>${yo.comprometido ? ` <span class="sub">(${k(yo.comprometido)} comprometidos en pujas que vas ganando)</span>` : ""}
     ${yo.disponible < 0 ? `<div class="aviso rojo">Estás en negativo: no puedes fichar ni pujar, puntúas a la mitad en la clasificación y no cobras primas hasta que vuelvas a positivo.</div>` : ""}</p>
@@ -100,17 +101,27 @@ function vistaMiEquipo() {
     }).join("") || `<p class="sub">No tienes jugadores.</p>`}</div>
     ${(yo.cementerio || []).length ? `<div class="caja" style="margin-top:14px"><h3>⚰ Cementerio</h3>
       ${yo.cementerio.map((c) => `<div class="fila" style="opacity:.75">${mini(c.pid)}<span class="sub">murió jugando para ti · ${Math.round(ptsJ(c.pid) * 10) / 10} puntos en total · ${fecha(c.fecha)}</span></div>`).join("")}</div>` : ""}
-    <div class="caja" style="margin-top:14px"><h3>Ofertas</h3>${ofertas.length ? ofertas.map((o) => {
-      const mia = o.de === C.user.uid;
+    <div class="caja" style="margin-top:14px"><h3>Ofertas pendientes</h3>${pendientes.length ? pendientes.map(pintaOferta).join("")
+      : `<p class="sub">No tienes ofertas pendientes. Puedes hacer una desde la pestaña Mercado, en «Plantillas rivales».</p>`}
+      ${historial.length ? `<details style="margin-top:10px"><summary><b>Historial de ofertas</b> <span class="sub">(${historial.length})</span></summary>${historial.map(pintaOferta).join("")}</details>` : ""}</div>`;
+}
+
+const ESTADO_OFERTA = { aceptada: "✅ aceptada", rechazada: "❌ rechazada", cancelada: "cancelada", anulada: "⚠ anulada", contraofertada: "↩ contraofertada" };
+const burbuja = (quien, t) => (t ? `<div class="sub" style="margin:4px 0;padding:6px 10px;border-left:3px solid var(--oro, #c8962e);background:rgba(255,255,255,.04)">💬 <b>${esc(quien)}:</b> «${esc(t)}»</div>` : "");
+function pintaOferta(o) {
+  const mia = o.de === C.user.uid;
       const yoDoy = mia ? o.doy : o.pido, yoRecibo = mia ? o.pido : o.doy;
       const yoPago = mia ? Math.max(o.dinero, 0) : Math.max(-o.dinero, 0), elPaga = mia ? Math.max(-o.dinero, 0) : Math.max(o.dinero, 0);
       const otro = mia ? o.para_nick : o.de_nick;
       return `<div style="border-bottom:1px solid var(--linea);padding:10px 0">
-        <div class="fila"><b>${mia ? "Tu oferta a " + esc(otro) : "Oferta de " + esc(otro)}</b> <span class="sub">${fecha(o.fecha)} · ${esc(o.estado)}</span></div>
+        <div class="fila"><b>${o.contraoferta_de ? (mia ? "Tu contraoferta a " + esc(otro) : "Contraoferta de " + esc(otro)) : (mia ? "Tu oferta a " + esc(otro) : "Oferta de " + esc(otro))}</b> <span class="sub">${fecha(o.fecha)} · ${esc(ESTADO_OFERTA[o.estado] || o.estado)}${o.respondida && o.estado !== "pendiente" ? " el " + fecha(o.respondida) : ""}${o.motivo ? " · " + esc(o.motivo) : ""}</span></div>
+        ${burbuja(o.de_nick, o.mensaje)}
         ${cajaOferta("Tú das", yoDoy, yoPago, "Tú recibes", yoRecibo, elPaga)}
-        ${o.estado === "pendiente" ? `<div class="fila">${mia ? `<button class="btn sec" data-oferta="${o._id}" data-resp="cancelar">Cancelar oferta</button>`
-          : `<button class="btn" data-oferta="${o._id}" data-resp="aceptar">Aceptar</button><button class="btn peligro" data-oferta="${o._id}" data-resp="rechazar">Rechazar</button>`}</div>` : ""}</div>`;
-    }).join("") : `<p class="sub">No tienes ofertas. Puedes hacer una desde la pestaña Mercado, en «Plantillas rivales».</p>`}</div>`;
+        ${burbuja(o.para_nick, o.respuesta_mensaje)}
+        ${o.estado === "pendiente" ? (mia ? `<div class="fila"><button class="btn sec" data-oferta="${o._id}" data-resp="cancelar">Cancelar oferta</button></div>`
+          : `<textarea data-msj="${o._id}" maxlength="300" rows="2" placeholder="Mensaje (opcional)" style="width:100%;margin-top:6px;font:inherit"></textarea>
+            <div class="fila"><button class="btn" data-oferta="${o._id}" data-resp="aceptar">Aceptar</button><button class="btn peligro" data-oferta="${o._id}" data-resp="rechazar">Rechazar</button>
+            <button class="btn sec" data-contra="${o._id}">Contraoferta</button></div>`) : ""}</div>`;
 }
 
 // ---------------- Mercado ----------------
@@ -154,6 +165,7 @@ function vistaMercado() {
       <div class="fila"><span>Dinero:</span><input type="number" step="0.5" min="0" id="ofertaDinero" placeholder="0" class="corto"> k
         <select id="ofertaQuienPaga"><option value="yo">lo pago yo</option><option value="el">lo paga ${esc(nickDe(M.rival))}</option></select></div>
       <div id="resumenOferta"></div>
+      <textarea id="ofertaMensaje" maxlength="300" rows="2" placeholder="Mensaje para ${esc(nickDe(M.rival))} (opcional)" style="width:100%;margin-top:6px;font:inherit"></textarea>
       <div class="fila"><button class="btn" id="enviarOferta">Enviar oferta</button></div></div>` : ""}
     <div class="caja" style="margin-top:14px"><h3>Últimos movimientos</h3>
       ${d.movimientos.filter((m) => m.tipo !== "reparto").slice(0, 40).map((m) => `<div class="sub">${fecha(m.fecha)} · <b>${esc(nombreJ(m.pid))}</b>:
@@ -195,6 +207,45 @@ function vistaChat() {
     <div class="fila"><input id="chatTexto" maxlength="500" placeholder="Escribe un mensaje" style="flex:1"><button class="btn" id="chatEnviar">Enviar</button></div>`;
 }
 
+// ---------------- contraoferta: ventana para cambiar jugadores y dinero de una oferta recibida ----------------
+function abrirContraoferta(id) {
+  const o = ((M.datos.yo || {}).ofertas || []).find((x) => x._id === id);
+  if (!o) return;
+  const prop = M.datos.propiedad, yoUid = C.user.uid;
+  const protegido = (pid) => { const p = prop[pid] || {}; return p.protegido_hasta > ahora() || p.revancha_hasta > ahora(); };
+  const suyos = Object.keys(prop).filter((pid) => prop[pid].uid === o.de).sort((a, b) => precio(b) - precio(a));
+  const mios = Object.keys(prop).filter((pid) => prop[pid].uid === yoUid).sort((a, b) => precio(b) - precio(a));
+  // en la contraoferta das lo que te pedian y pides lo que te ofrecian; el dinero cambia de sentido
+  const doy0 = new Set(o.pido), pido0 = new Set(o.doy);
+  const fila = (pid, attr, marcado) => `<label class="fila" style="flex-wrap:nowrap;border-bottom:1px solid var(--linea);padding:4px 0;${protegido(pid) && !marcado ? "opacity:.5" : ""}">
+    <input type="checkbox" ${attr}="${esc(pid)}" ${marcado ? "checked" : ""} ${protegido(pid) && !marcado ? "disabled" : ""}>${mini(pid)}${protegido(pid) ? `<span class="sub">protegido</span>` : ""}</label>`;
+  const m = document.createElement("div");
+  m.className = "modal";
+  m.innerHTML = `<div class="caja" style="max-width:760px;max-height:88vh;overflow-y:auto"><h3>Contraoferta a ${esc(o.de_nick)}</h3>
+    <p class="sub">Cambia los jugadores o el dinero. La oferta original quedará en el historial como «contraofertada».</p>
+    <div class="oferta" style="align-items:flex-start">
+      <div class="lado"><h4>Tú das</h4>${mios.map((p) => fila(p, "data-cdoy", doy0.has(p))).join("") || `<span class="sub">nada</span>`}</div>
+      <div class="flecha">⇄</div>
+      <div class="lado"><h4>Pides a ${esc(o.de_nick)}</h4>${suyos.map((p) => fila(p, "data-cpido", pido0.has(p))).join("") || `<span class="sub">nada</span>`}</div></div>
+    <div class="fila" style="margin-top:8px"><span>Dinero:</span><input type="number" step="0.5" min="0" id="contraDinero" class="corto" value="${Math.abs(o.dinero) || ""}" placeholder="0"> k
+      <select id="contraPaga"><option value="yo" ${o.dinero < 0 ? "selected" : ""}>lo pago yo</option><option value="el" ${o.dinero > 0 ? "selected" : ""}>lo paga ${esc(o.de_nick)}</option></select></div>
+    <textarea id="contraMensaje" maxlength="300" rows="2" placeholder="Mensaje para ${esc(o.de_nick)} (opcional)" style="width:100%;margin-top:6px;font:inherit"></textarea>
+    <div class="fila"><button class="btn" id="contraEnviar">Enviar contraoferta</button><button class="btn sec" data-cerrar>Cerrar</button></div></div>`;
+  m.onclick = (e) => { if (e.target === m || e.target.dataset.cerrar !== undefined) m.remove(); };
+  document.body.appendChild(m);
+  m.querySelector("#contraEnviar").onclick = () => {
+    const doy = [...m.querySelectorAll("[data-cdoy]:checked")].map((c) => c.dataset.cdoy);
+    const pido = [...m.querySelectorAll("[data-cpido]:checked")].map((c) => c.dataset.cpido);
+    const cant = Math.abs(Number(m.querySelector("#contraDinero").value) || 0);
+    const dinero = m.querySelector("#contraPaga").value === "yo" ? cant : -cant;
+    if (!doy.length && !pido.length) return aviso("Marca algún jugador");
+    if (!doy.length && !(dinero > 0)) return aviso("Tienes que ofrecer algo a cambio: algún jugador o dinero que pagues tú");
+    if (!pido.length && !(dinero < 0)) return aviso(`Tienes que pedir algo a ${o.de_nick}: algún jugador o dinero que pague él`);
+    m.remove();
+    hacer("oferta", { id: o._id, respuesta: "contraofertar", doy, pido, dinero, mensaje: m.querySelector("#contraMensaje").value }, () => "Contraoferta enviada");
+  };
+}
+
 // ---------------- enganches ----------------
 async function hacer(ruta, cuerpo, ok) {
   try { const r = await api(ruta, { liga: LIGA, ...cuerpo }); aviso(ok(r)); await cargar(true); }
@@ -231,8 +282,10 @@ window.trasPintarMercado = () => {
   }));
   document.querySelectorAll("[data-oferta]").forEach((b) => (b.onclick = () => {
     const txt = { aceptar: "¿Aceptar la oferta?", rechazar: "¿Rechazar la oferta?", cancelar: "¿Cancelar tu oferta?" }[b.dataset.resp];
-    if (confirm(txt)) hacer("oferta", { id: b.dataset.oferta, respuesta: b.dataset.resp }, () => "Hecho");
+    const caja = document.querySelector(`[data-msj="${CSS.escape(b.dataset.oferta)}"]`);
+    if (confirm(txt)) hacer("oferta", { id: b.dataset.oferta, respuesta: b.dataset.resp, mensaje: caja ? caja.value : "" }, () => "Hecho");
   }));
+  document.querySelectorAll("[data-contra]").forEach((b) => (b.onclick = () => abrirContraoferta(b.dataset.contra)));
   // Mercado
   document.querySelectorAll("[data-pujar]").forEach((b) => (b.onclick = () => {
     const pid = b.dataset.pujar;
@@ -268,7 +321,7 @@ window.trasPintarMercado = () => {
       if (!o.doy.length && !o.pido.length) return aviso("Marca algún jugador");
       if (!o.doy.length && !(o.dinero > 0)) return aviso("Tienes que ofrecer algo a cambio: algún jugador o dinero que pagues tú");
       if (!o.pido.length && !(o.dinero < 0)) return aviso(`Tienes que pedir algo a ${nickDe(M.rival)}: algún jugador o dinero que pague él`);
-      if (confirm(`¿Enviar la oferta a ${nickDe(M.rival)}?`)) hacer("ofertar", { para: M.rival, ...o }, () => "Oferta enviada");
+      if (confirm(`¿Enviar la oferta a ${nickDe(M.rival)}?`)) hacer("ofertar", { para: M.rival, ...o, mensaje: ($("#ofertaMensaje") || {}).value || "" }, () => "Oferta enviada");
     };
   }
   // Chat
