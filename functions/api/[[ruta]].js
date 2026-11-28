@@ -1,12 +1,20 @@
 // API del fantasy: /api/<accion>. Todas las escrituras pasan por aqui (la base de datos no deja escribir desde el navegador).
-import { json, Fallo, usuario, db, estatico, ahoraIso } from "../_lib.js";
+import { json, Fallo, usuario, db, estatico, ahoraIso, guardarUso, usoHoy, LIMITES } from "../_lib.js";
 import reglasBase from "../../reglas_fantasy.json";
+import { avisar, enviarPendientes, verAvisos, avisosLeidos, guardarToken } from "../_avisos.js";
 import { leerMapa, opMapa, datosServidor, mantenimiento, convocar, pujar, venderRapido, blindar, pagarClausula, ofertar, responderOferta, verMercado, verChat, escribirChat } from "../_mercado.js";
 
 const FICHABLES = new Set(["Regular", "Big Guy"]);
 const NICK_OK = /^[A-Za-z0-9_.\-]{2,30}$/;
 
 export async function onRequest(context) {
+  const resp = await atender(context);
+  const fin = Promise.all([enviarPendientes(context), guardarUso(context.env)]);
+  if (context.waitUntil) context.waitUntil(fin); else await fin;
+  return resp;
+}
+
+async function atender(context) {
   const { request, env, params } = context;
   const accion = (params.ruta || []).join("/");
   try {
@@ -14,6 +22,9 @@ export async function onRequest(context) {
     if (request.method === "GET") {
       if (accion === "liga") return json(await verLiga(env, url.searchParams.get("l") || "fumbowl"));
       if (accion === "reglas_base") return json(reglasBase);
+      if (accion === "ligas") return json(await listaLigas(env));
+      if (accion === "avisos") return json(await verAvisos(env, (await usuario(request)).uid));
+      if (accion === "uso") return json(await verUso(env, await usuario(request)));
       if (accion === "yo") return json(await yo(env, await usuario(request)));
       if (accion === "historial") return json({ historial: await db.consulta(env, `ligas/${url.searchParams.get("l") || "fumbowl"}`, "historial", { orden: ["fecha", "DESCENDING"], limite: 100 }) });
       if (accion === "exportar") return json(await exportar(env, url.searchParams.get("l") || "fumbowl"));
@@ -30,6 +41,8 @@ export async function onRequest(context) {
     const u = await usuario(request);
     const b = await request.json().catch(() => ({}));
     if (accion === "registro") return json(await registro(env, u, b));
+    if (accion === "avisos_leidos") return json(await avisosLeidos(env, u.uid));
+    if (accion === "push") return json(await guardarToken(env, u.uid, b.token));
     if (accion === "solicitar") return json(await solicitar(context, u, b));
     if (accion === "admin") return json(await admin(context, u, b));
     if (accion === "superadmin") return json(await superadmin(context, u, b));
@@ -48,12 +61,26 @@ export async function onRequest(context) {
   }
 }
 
+// ---------------- lista publica de ligas ----------------
+async function listaLigas(env) {
+  const ligas = await db.lista(env, "ligas");
+  return { ligas: ligas.map((l) => ({ id: l._id, nombre: l.nombre, grupo_fumbbl: l.grupo_fumbbl, admin_nick: l.admin_nick,
+    n_managers: l.n_managers || 0, torneos_excluidos: l.torneos_excluidos || [], creada: l.creada })) };
+}
+
+// ---------------- consumo (solo superadmin) ----------------
+async function verUso(env, u) {
+  if (!esSuper(env, u)) throw new Fallo("Solo el superadmin", 403);
+  const docs = await db.consulta(env, "", "uso", { orden: ["__name__", "DESCENDING"], limite: 7 });
+  return { limites: LIMITES, dias: docs.map((d) => ({ dia: d._id, lecturas: d.lecturas || 0, escrituras: d.escrituras || 0, peticiones: d.peticiones || 0, liga: d.liga || {} })) };
+}
+
 // ---------------- quien soy ----------------
 const esSuper = (env, u) => u.verificado && u.email && u.email === String(env.SUPERADMIN_EMAIL || "").toLowerCase();
 
 async function yo(env, u) {
   const p = await db.leer(env, `usuarios/${u.uid}`);
-  return { uid: u.uid, nick: p ? p.nick : null, superadmin: esSuper(env, u) };
+  return { uid: u.uid, nick: p ? p.nick : null, superadmin: esSuper(env, u), ligas: (p && p.ligas) || [], avisos_nuevos: (p && p.avisos_nuevos) || 0 };
 }
 
 async function perfil(env, u) {
@@ -119,13 +146,14 @@ async function solicitar(context, u, b) {
   let equipo = null, equipoNombre = null, entrenador = null, aviso = false;
   if (participa) {
     equipo = String(b.equipo_fumbbl || "");
-    const equipos = await equiposLiga(context);
+    const equipos = await equiposLiga(context, lid);
     if (!equipos[equipo]) throw new Fallo("Elige tu equipo de la lista");
     equipoNombre = equipos[equipo].nombre;
     entrenador = equipos[equipo].entrenador;
     aviso = String(entrenador || "").toLowerCase() !== p.nick.toLowerCase();
   }
   await db.lote(env, [
+    ...((p.ligas || []).includes(lid) ? [] : [{ cambiar: `usuarios/${u.uid}`, datos: { ligas: [...(p.ligas || []), lid] } }]),
     { poner: `ligas/${lid}/miembros/${u.uid}`, datos: { uid: u.uid, nick: p.nick, estado: "pendiente", participa, equipo_fumbbl: equipo,
       equipo_nombre: equipoNombre, entrenador_fumbbl: entrenador, aviso_nick: aviso, solicitud: ahoraIso(), saldo: 0 } },
   ]);
@@ -133,8 +161,8 @@ async function solicitar(context, u, b) {
 }
 
 // equipos de la liga (sacados de los partidos importados): id -> {nombre, entrenador}
-async function equiposLiga(context) {
-  return (await datosServidor(context)).equipos;
+async function equiposLiga(context, lid) {
+  return (await datosServidor(context, lid)).equipos;
 }
 
 // ---------------- acciones de admin ----------------
@@ -162,14 +190,18 @@ async function admin(context, u, b) {
     const m = await miembro();
     if (m.estado !== "pendiente") throw new Fallo("Esa solicitud no está pendiente");
     const r = await repartir(context, lid, liga, m);
-    await db.lote(env, [...r.ops, apunte(lid, u, nick, rol, "aprobó a " + m.nick,
-      `Reparto de ${r.jugadores.length} jugadores por ${r.coste}k. Presupuesto ${r.presupuesto}k, saldo ${r.saldo}k.`)]);
+    const opsA = [...r.ops, { cambiar: `ligas/${lid}`, datos: { n_managers: (liga.n_managers || 0) + 1 } }, apunte(lid, u, nick, rol, "aprobó a " + m.nick,
+      `Reparto de ${r.jugadores.length} jugadores por ${r.coste}k. Presupuesto ${r.presupuesto}k, saldo ${r.saldo}k.`)];
+    avisar(context, opsA, m.uid, lid, `Te han aprobado en ${liga.nombre}: has recibido ${r.jugadores.length} jugadores y ${r.saldo}k`, "aprobado");
+    await db.lote(env, opsA);
     return { ok: true, ...r, ops: undefined };
   }
   if (a === "rechazar") {
     const m = await miembro();
     if (m.estado !== "pendiente") throw new Fallo("Esa solicitud no está pendiente");
-    await db.lote(env, [{ cambiar: `ligas/${lid}/miembros/${b.uid}`, datos: { estado: "rechazado" } }, apunte(lid, u, nick, rol, "rechazó a " + m.nick)]);
+    const opsR = [{ cambiar: `ligas/${lid}/miembros/${b.uid}`, datos: { estado: "rechazado" } }, apunte(lid, u, nick, rol, "rechazó a " + m.nick)];
+    avisar(context, opsR, b.uid, lid, `Tu solicitud para unirte a ${liga.nombre} ha sido rechazada`, "rechazado");
+    await db.lote(env, opsR);
     return { ok: true };
   }
   if (a === "expulsar") {
@@ -188,6 +220,7 @@ async function admin(context, u, b) {
     }
     const co = (liga.coadmins || []).filter((x) => x !== b.uid);
     if (co.length !== (liga.coadmins || []).length) ops.push({ cambiar: `ligas/${lid}`, datos: { coadmins: co } });
+    ops.push({ cambiar: `ligas/${lid}`, datos: { n_managers: Math.max(0, (liga.n_managers || 1) - 1) } });
     ops.push(apunte(lid, u, nick, rol, "expulsó a " + m.nick, `Sus ${((pl && pl.jugadores) || []).length} jugadores quedan libres; su dinero y su clasificación desaparecen.`));
     await db.lote(env, ops);
     return { ok: true };
@@ -300,7 +333,7 @@ async function cambiarNick(env, lid, u, nickSuper, uid, nuevo) {
 async function repartir(context, lid, liga, m) {
   const { env } = context;
   const aj = liga.ajustes || reglasBase;
-  const jugadores = (await datosServidor(context)).J;
+  const jugadores = (await datosServidor(context, lid)).J;
   const [miembros, mapa, plantillas] = await Promise.all([
     db.lista(env, `ligas/${lid}/miembros`), leerMapa(env, lid), db.lista(env, `ligas/${lid}/plantillas`)]);
   const ocupados = new Set(Object.keys(mapa.p));
@@ -341,7 +374,7 @@ async function repartir(context, lid, liga, m) {
 
   const total = Math.round(elegidos.reduce((s, x) => s + x.coste, 0) * 10) / 10;
   const saldo = Math.round((presupuesto - total) * 10) / 10;
-  const clas = (await estatico(context, "clasificacion")) || {};
+  const clas = (await estatico(context, "clasificacion", lid)) || {};
   const cerradas = (clas.jornadas || []).filter((x) => x.cerrada).map((x) => x.n).concat(Object.keys(liga.cierres || {}).map(Number));
   const jornadaAlta = (cerradas.length ? Math.max(...cerradas) : 0) + 1;
   const fecha = ahoraIso();
@@ -367,15 +400,33 @@ async function superadmin(context, u, b) {
   if (!esSuper(env, u)) throw new Fallo("Solo el superadmin", 403);
   const p = await perfil(env, u);
   if (b.accion === "crear_liga") {
-    const lid = String(b.id || "").toLowerCase();
-    if (!/^[a-z0-9-]{3,30}$/.test(lid)) throw new Fallo("Identificador de liga no válido");
+    const nombre = String(b.nombre || "").trim().slice(0, 60);
+    const grupo = Number(b.grupo);
+    if (!(grupo > 0)) throw new Fallo("Escribe el código del grupo de FUMBBL (el número que aparece en la dirección del grupo)");
+    if (!nombre) throw new Fallo("Escribe el nombre de la liga");
+    let lid = String(b.id || nombre).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30);
+    if (lid.length < 3) lid = "liga-" + grupo;
+    const existentes = await db.lista(env, "ligas");
+    if (existentes.some((l) => Number(l.grupo_fumbbl) === grupo)) throw new Fallo("Ya hay una liga con ese código de FUMBBL");
+    if (existentes.some((l) => l._id === lid)) lid = lid.slice(0, 24) + "-" + grupo;
+    b.nombre = nombre; b.grupo = grupo;
     const ajustes = JSON.parse(JSON.stringify(reglasBase));
     delete ajustes.liga_fumbowl; delete ajustes._info; delete ajustes.administracion;
     try {
       await db.lote(env, [{ poner: `ligas/${lid}`, soloSiNoExiste: true, datos: { nombre: String(b.nombre || lid), grupo_fumbbl: Number(b.grupo) || null,
-        admin_uid: u.uid, admin_nick: p.nick, coadmins: [], cierres: b.cierres || {}, ajustes, creada: ahoraIso() } },
+        admin_uid: u.uid, admin_nick: p.nick, coadmins: [], cierres: b.cierres || {}, ajustes, creada: ahoraIso(), n_managers: 0, torneos_excluidos: [] } },
         apunte(lid, u, p.nick, "superadmin", "creó la liga")]);
     } catch (e) { if (e.status === 409) throw new Fallo("Esa liga ya existe"); throw e; }
+    return { ok: true, id: lid };
+  }
+  if (b.accion === "excluir_torneo" || b.accion === "incluir_torneo") {
+    const lid = String(b.liga || "");
+    const liga = await cargarLiga(env, lid);
+    const t = Number(b.torneo);
+    const ex = new Set((liga.torneos_excluidos || []).map(Number));
+    if (b.accion === "excluir_torneo") ex.add(t); else ex.delete(t);
+    await db.lote(env, [{ cambiar: `ligas/${lid}`, datos: { torneos_excluidos: [...ex] } },
+      apunte(lid, u, p.nick, "superadmin", (b.accion === "excluir_torneo" ? "quitó" : "volvió a añadir") + " el torneo " + t, "Se aplica en la próxima importación.")]);
     return { ok: true };
   }
   throw new Fallo("Acción desconocida");

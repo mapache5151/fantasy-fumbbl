@@ -1,6 +1,7 @@
 // Mercado del fantasy: convocados, subasta, venta rapida, blindaje, clausulas, ofertas (traspasos e intercambios),
 // anulaciones por muerte y chat. Todo el dinero va en k.
-import { Fallo, db, estatico, ahoraIso } from "./_lib.js";
+import { Fallo, db, estatico, ahoraIso, usoHoy, LIMITES } from "./_lib.js";
+import { avisar } from "./_avisos.js";
 
 const FICHABLES = new Set(["Regular", "Big Guy"]);
 const DIA = 86400e3;
@@ -22,20 +23,20 @@ export function utcDeMadrid(f) {
 
 // ---------------- contexto de una liga ----------------
 // datos del servidor (resumen que genera la importacion) cacheados durante la peticion
-export async function datosServidor(context) {
-  if (context._srv) return context._srv;
-  const s = (await estatico(context, "servidor")) || { jug: {}, muertes: {}, jugados: {}, equipos: {} };
+export async function datosServidor(context, lid) {
+  context._srv = context._srv || {};
+  if (context._srv[lid]) return context._srv[lid];
+  const s = (await estatico(context, "servidor", lid)) || { jug: {}, muertes: {}, jugados: {}, equipos: {} };
   const J = {};
   for (const [pid, v] of Object.entries(s.jug || {})) J[pid] = { coste: v[0] * 1000, tipo: v[1], estado: v[2], equipo: v[3], nombre: v[4], equipo_nombre: v[5] };
-  context._srv = { J, muertes: s.muertes || {}, jugados: s.jugados || {}, equipos: s.equipos || {} };
-  return context._srv;
+  context._srv[lid] = { J, muertes: s.muertes || {}, jugados: s.jugados || {}, equipos: s.equipos || {} };
+  return context._srv[lid];
 }
 
 export async function contexto(context, lid) {
   const { env } = context;
   if (context._ctx && context._ctx[lid]) { context._ctx[lid].liga = await db.leer(env, `ligas/${lid}`); return context._ctx[lid]; }
-  const [liga, srv, clas] = await Promise.all([db.leer(env, `ligas/${lid}`), datosServidor(context), context._clas || estatico(context, "clasificacion")]);
-  context._clas = clas;
+  const [liga, srv, clas] = await Promise.all([db.leer(env, `ligas/${lid}`), datosServidor(context, lid), estatico(context, "clasificacion", lid)]);
   if (!liga) throw new Fallo("Esa liga no existe", 404);
   const ingresos = {};
   for (const m of (clas && clas.origen === "web" && clas.managers) || []) ingresos[m.nombre] = Object.values(m.ingresos || {}).reduce((a, b) => a + b, 0);
@@ -46,6 +47,7 @@ export async function contexto(context, lid) {
   return X;
 }
 
+const nomJ = (X, pid) => (X.J[pid] ? X.J[pid].nombre : pid);
 const ruta = (X, r) => `ligas/${X.lid}/${r}`;
 
 export function disponible(X, m) { return r1((m.saldo || 0) + (X.ingresos[m.nick] || 0)); }
@@ -137,6 +139,8 @@ export async function mantenimiento(context, lid, { forzar = false } = {}) {
   if (!forzar && mant.proximo && ahora < mant.proximo && mant.datos === datos) return { ok: true, saltado: true };
 
   const [mapa, subastas] = await Promise.all([leerMapa(env, lid), db.lista(env, ruta(X, "subastas"))]);
+  let nManagers = X.liga.n_managers;
+  if (nManagers === undefined || nManagers === null) nManagers = (await db.lista(env, ruta(X, "miembros"))).filter((m) => m.estado === "aprobado").length;
   const P = { ...mapa.p };
   let mapaCambia = !!mapa._nuevo;
   const ops = [], informe = [];
@@ -164,8 +168,16 @@ export async function mantenimiento(context, lid, { forzar = false } = {}) {
           informe.push(`anulada ${mv.tipo} de ${j.nombre}`);
         }
       }
+      // despedidos o retirados: se devuelve un porcentaje de su precio (los muertos no devuelven nada)
+      let devuelto = 0;
+      if (j.estado !== "muerto") {
+        const pct = Number((X.aj.plantilla || {}).despido_devolucion_porcentaje ?? 75);
+        devuelto = r1(X.precio(pid) * pct / 100);
+        suma(P[pid].uid, devuelto);
+      }
       salir(P[pid].uid, pid);
-      ops.push(mov(X, { pid, de: P[pid].uid, a: null, tipo: "baja_" + j.estado, precio: 0 }));
+      ops.push(mov(X, { pid, de: P[pid].uid, a: null, tipo: "baja_" + j.estado, precio: devuelto }));
+      avisar(context, ops, P[pid].uid, lid, j.estado === "muerto" ? `${j.nombre} ha muerto y sale de tu plantilla` : `${j.nombre} ha sido despedido en FUMBBL: recuperas ${devuelto}k`, "baja");
       delete P[pid];
       mapaCambia = true;
     }
@@ -195,10 +207,11 @@ export async function mantenimiento(context, lid, { forzar = false } = {}) {
     const actuales = g ? ((PL[g.uid].jugadores || []).filter((x) => !(fuera[g.uid] || []).includes(x)).concat(entran[g.uid] || [])) : [];
     if (g && g.estado === "aprobado" && !P[s._id] && disponible(X, g) + (saldo[g.uid] || 0) - (comprometido[g.uid] || 0) >= s.puja && !comprobarLimites(X, g, actuales, [s._id])) {
       suma(g.uid, -s.puja);
-      P[s._id] = { uid: g.uid, desde: ahora, blindaje: 0, protegido_hasta: null, origen: "subasta" };
+      P[s._id] = { uid: g.uid, desde: ahora, blindaje: 0, protegido_hasta: sumarDias(ahora, Number((X.aj.clausulas || {}).proteccion_dias ?? 14)), origen: "subasta" };
       mapaCambia = true;
       (entran[g.uid] = entran[g.uid] || []).push(s._id);
       ops.push(mov(X, { pid: s._id, de: null, a: g.uid, tipo: "subasta", precio: s.puja }));
+      avisar(context, ops, g.uid, lid, `Has ganado la subasta de ${nomJ(X, s._id)} por ${s.puja}k`, "subasta");
       informe.push(`${g.nick} gana la subasta de ${X.J[s._id] ? X.J[s._id].nombre : s._id} por ${s.puja}k`);
     }
   }
@@ -230,7 +243,7 @@ export async function mantenimiento(context, lid, { forzar = false } = {}) {
   }
   // proxima vez que hara falta trabajar: la subasta que antes termine o el fin de la ronda
   const proximo = [mer.fin_ronda, ...abiertas.map((s) => s.fin), ...nuevas].filter(Boolean).sort()[0] || sumarDias(ahora, 1);
-  ops.push({ cambiar: `ligas/${lid}`, datos: { mercado: mer, mant: { proximo, datos } }, version: X.liga._ut });
+  ops.push({ cambiar: `ligas/${lid}`, datos: { mercado: mer, mant: { proximo, datos }, n_managers: nManagers }, version: X.liga._ut });
   try { await db.lote(env, ops); } catch (e) { if (e.status !== 409) throw e; return { ok: false, conflicto: true }; }
   X.liga.mercado = mer;
   return { ok: true, informe };
@@ -284,7 +297,9 @@ export async function pujar(context, u, b) {
   const h = Number(mc.subasta_prorroga_horas || 24);
   if (mc.subasta_prorroga_activada !== false && new Date(s.fin).getTime() - Date.now() < h * 3600e3) fin = new Date(Date.now() + h * 3600e3).toISOString();
   try {
-    await db.lote(X.env, [{ cambiar: ruta(X, `subastas/${pid}`), datos: { puja: cant, pujador: u.uid, pujador_nick: m.nick, fin, pujas: (s.pujas || 0) + 1 }, version: s._ut }]);
+    const opsP = [{ cambiar: ruta(X, `subastas/${pid}`), datos: { puja: cant, pujador: u.uid, pujador_nick: m.nick, fin, pujas: (s.pujas || 0) + 1 }, version: s._ut }];
+    if (s.pujador && s.pujador !== u.uid) avisar(context, opsP, s.pujador, X.lid, `${m.nick} te ha superado la puja por ${nomJ(X, pid)}: ${cant}k`, "puja");
+    await db.lote(X.env, opsP);
   } catch (e) { if (e.status === 409) throw new Fallo("Alguien ha pujado a la vez. Recarga e inténtalo de nuevo"); throw e; }
   return { ok: true, fin, prorroga: fin !== s.fin };
 }
@@ -297,7 +312,7 @@ export async function venderRapido(context, u, b) {
   const mapa = await leerMapa(X.env, X.lid);
   const p = mapa.p[pid];
   if (!p || p.uid !== u.uid) throw new Fallo("Ese jugador no es tuyo");
-  if (protegido(p) || sinRevancha(p)) throw new Fallo("Ese jugador está protegido y todavía no se puede vender");
+  if ((protegido(p) && p.origen !== "subasta") || sinRevancha(p)) throw new Fallo("Ese jugador llegó por cláusula, traspaso o intercambio y todavía no se puede vender rápido");
   const mc = X.aj.mercado || {};
   if (mc.venta_rapida_toda_la_temporada === false && !enPrimerasSemanas(X)) throw new Fallo("La venta rápida solo está permitida al inicio de la temporada");
   const cobro = r1(X.precio(pid) * Number(mc.venta_rapida_porcentaje || 80) / 100);
@@ -348,7 +363,7 @@ export async function pagarClausula(context, u, b) {
   const p = mapa.p[pid];
   if (!p) throw new Fallo("Ese jugador no tiene dueño");
   if (p.uid === u.uid) throw new Fallo("Ya es tuyo");
-  if (protegido(p)) throw new Fallo("Ese jugador está protegido");
+  if (protegido(p)) throw new Fallo("Ese jugador está protegido frente a cláusulas");
   if (sinRevancha(p) && p.revancha_uid === u.uid) throw new Fallo("Te lo robaron hace poco: todavía no puedes recuperarlo con su cláusula");
   if (!X.fichable(pid)) throw new Fallo("Ese jugador ya no está disponible");
   const precio = precioClausula(X, pid, p);
@@ -361,7 +376,7 @@ export async function pagarClausula(context, u, b) {
   const [plA, plB] = await Promise.all([db.leer(X.env, ruta(X, `plantillas/${p.uid}`)), db.leer(X.env, ruta(X, `plantillas/${u.uid}`))]);
   const ahora = ahoraIso();
   try {
-    await db.lote(X.env, [
+    const opsC = [
       opMapa(X.lid, mapa, { ...mapa.p, [pid]: { uid: u.uid, desde: ahora, blindaje: 0, origen: "clausula", protegido_hasta: sumarDias(ahora, Number(c.proteccion_dias ?? 14)),
         revancha_uid: p.uid, revancha_hasta: sumarDias(ahora, Number(c.sin_revancha_dias ?? 28)) } }),
       { poner: ruta(X, `plantillas/${p.uid}`), datos: sinJugadores(plA, [pid]) },
@@ -369,7 +384,9 @@ export async function pagarClausula(context, u, b) {
       { cambiar: ruta(X, `miembros/${u.uid}`), datos: { saldo: r1((comprador.saldo || 0) - precio) }, version: comprador._ut },
       { cambiar: ruta(X, `miembros/${p.uid}`), datos: { saldo: r1((vendedor.saldo || 0) + recibido) }, version: vendedor._ut },
       mov(X, { pid, de: p.uid, a: u.uid, tipo: "clausula", precio, recibido }),
-    ]);
+    ];
+    avisar(context, opsC, p.uid, X.lid, `${comprador.nick} ha pagado la cláusula de ${nomJ(X, pid)} (${precio}k) y ahora es suyo. Recibes ${recibido}k`, "clausula");
+    await db.lote(X.env, opsC);
   } catch (e) { if (e.status === 409) throw new Fallo("Ha cambiado algo a la vez. Recarga e inténtalo de nuevo"); throw e; }
   return { ok: true, precio, a: vendedor.nick };
 }
@@ -390,7 +407,11 @@ export async function ofertar(context, u, b) {
   if (doy.length && pido.length && (X.aj.mercado || {}).intercambios_activados === false) throw new Fallo("Los intercambios están desactivados en esta liga");
   await validarOferta(X, { de: u.uid, para: otro.uid, doy, pido, dinero }, yo, otro);
   const id = db.nuevoId();
-  await db.lote(X.env, [{ poner: ruta(X, `ofertas/${id}`), datos: { de: u.uid, de_nick: yo.nick, para: otro.uid, para_nick: otro.nick, doy, pido, dinero, estado: "pendiente", fecha: ahoraIso() } }]);
+  const opsO = [{ poner: ruta(X, `ofertas/${id}`), datos: { de: u.uid, de_nick: yo.nick, para: otro.uid, para_nick: otro.nick, doy, pido, dinero, estado: "pendiente", fecha: ahoraIso() } }];
+  const da = [...doy.map((p) => nomJ(X, p)), ...(dinero > 0 ? [dinero + "k"] : [])].join(" + ");
+  const pide = [...pido.map((p) => nomJ(X, p)), ...(dinero < 0 ? [-dinero + "k"] : [])].join(" + ");
+  avisar(context, opsO, otro.uid, X.lid, `${yo.nick} te ofrece ${da} por ${pide}`, "oferta");
+  await db.lote(X.env, opsO);
   return { ok: true, id };
 }
 
@@ -399,7 +420,7 @@ async function validarOferta(X, o, de, para) {
   const P = mapa.p;
   for (const pid of o.doy) { if (!P[pid] || P[pid].uid !== o.de) throw new Fallo(`${nombre(X, pid)} ya no es de ${de.nick}`); }
   for (const pid of o.pido) { if (!P[pid] || P[pid].uid !== o.para) throw new Fallo(`${nombre(X, pid)} ya no es de ${para.nick}`); }
-  for (const pid of [...o.doy, ...o.pido]) if (protegido(P[pid]) || sinRevancha(P[pid])) throw new Fallo(`${nombre(X, pid)} está protegido y no se puede traspasar`);
+  for (const pid of [...o.doy, ...o.pido]) if (protegido(P[pid]) || sinRevancha(P[pid])) throw new Fallo(`${nombre(X, pid)} está protegido frente a traspasos`);
   const [plDe, plPara] = await Promise.all([db.leer(X.env, ruta(X, `plantillas/${o.de}`)), db.leer(X.env, ruta(X, `plantillas/${o.para}`))]);
   const l1 = comprobarLimites(X, de, ((plDe && plDe.jugadores) || []).filter((x) => !o.doy.includes(x)), o.pido);
   const l2 = comprobarLimites(X, para, ((plPara && plPara.jugadores) || []).filter((x) => !o.pido.includes(x)), o.doy);
@@ -419,7 +440,9 @@ export async function responderOferta(context, u, b) {
   if (r === "cancelar") { if (o.de !== u.uid) throw new Fallo("No es tu oferta", 403); }
   else if (o.para !== u.uid) throw new Fallo("Esa oferta no es para ti", 403);
   if (r === "rechazar" || r === "cancelar") {
-    await db.lote(X.env, [{ cambiar: ruta(X, `ofertas/${o._id}`), datos: { estado: r === "rechazar" ? "rechazada" : "cancelada", respondida: ahoraIso() }, version: o._ut }]);
+    const opsR = [{ cambiar: ruta(X, `ofertas/${o._id}`), datos: { estado: r === "rechazar" ? "rechazada" : "cancelada", respondida: ahoraIso() }, version: o._ut }];
+    if (r === "rechazar") avisar(context, opsR, o.de, X.lid, `${o.para_nick} ha rechazado tu oferta`, "oferta");
+    await db.lote(X.env, opsR);
     return { ok: true };
   }
   if (r !== "aceptar") throw new Fallo("Respuesta no válida");
@@ -452,6 +475,7 @@ export async function responderOferta(context, u, b) {
     ops.push({ cambiar: ruta(X, `miembros/${o.de}`), datos: { saldo: r1((de.saldo || 0) - o.dinero) }, version: de._ut });
     ops.push({ cambiar: ruta(X, `miembros/${o.para}`), datos: { saldo: r1((para.saldo || 0) + o.dinero) }, version: para._ut });
   }
+  avisar(context, ops, o.de, X.lid, `${o.para_nick} ha aceptado tu oferta`, "oferta");
   try { await db.lote(X.env, ops); } catch (e) { if (e.status === 409) throw new Fallo("Ha cambiado algo a la vez. Recarga e inténtalo de nuevo"); throw e; }
   return { ok: true };
 }
@@ -467,7 +491,7 @@ export async function verMercado(context, u, lid) {
     leerMapa(env, lid)]);
   const out = { mercado: X.liga.mercado || {}, subastas: subastas.sort((a, b) => (a.fin < b.fin ? -1 : 1)), movimientos: movs,
     propiedad: Object.fromEntries(Object.entries(mapa.p).map(([pid, p]) => [pid, { uid: p.uid, clausula: precioClausula(X, pid, p), protegido_hasta: p.protegido_hasta || null,
-      revancha_uid: p.revancha_uid || null, revancha_hasta: p.revancha_hasta || null, blindaje: p.blindaje || 0 }])),
+      revancha_uid: p.revancha_uid || null, revancha_hasta: p.revancha_hasta || null, blindaje: p.blindaje || 0, origen: p.origen || null }])),
     primeras_semanas: enPrimerasSemanas(X), jornada_actual: jornadaActual(X) };
   if (u) {
     const m = await db.leer(env, ruta(X, `miembros/${u.uid}`));
@@ -486,8 +510,16 @@ export async function verMercado(context, u, lid) {
 }
 
 // ---------------- chat ----------------
+// al 70% de las lecturas gratis del dia, el chat se congela hasta el dia siguiente
+async function chatCongelado(env) {
+  const u = await usoHoy(env).catch(() => null);
+  return !!(u && (u.lecturas || 0) >= LIMITES.lecturas * 0.7);
+}
+const CONGELADO = "El chat está congelado hasta mañana para no pasar del límite gratuito de la web. El resto funciona con normalidad.";
+
 export async function verChat(context, lid, desde) {
   const { env } = context;
+  if (await chatCongelado(env)) return { mensajes: [], congelado: CONGELADO };
   const filtros = desde ? [["fecha", ">", String(desde)]] : [];
   const msgs = await db.consulta(env, `ligas/${lid}`, "chat", { filtros, orden: ["fecha", "DESCENDING"], limite: 80 });
   return { mensajes: msgs.reverse() };
@@ -495,6 +527,7 @@ export async function verChat(context, lid, desde) {
 export async function escribirChat(context, u, b) {
   const X = await contexto(context, b.liga);
   if ((X.aj.chat || {}).activado === false) throw new Fallo("El chat está desactivado en esta liga");
+  if (await chatCongelado(X.env)) throw new Fallo(CONGELADO, 429);
   const m = await miembroActivo(X, u.uid);
   const texto = String(b.texto || "").trim().slice(0, 500);
   if (!texto) throw new Fallo("Mensaje vacío");

@@ -46,13 +46,13 @@ export async function usuario(request) {
 
 // ---------- acceso a Firestore con la cuenta de servicio ----------
 let acceso = { exp: 0, token: "" };
-async function tokenServicio(env) {
+export async function tokenServicio(env) {
   if (Date.now() < acceso.exp) return acceso.token;
   if (!env.FIREBASE_SERVICE_ACCOUNT) throw new Fallo("Falta configurar la clave del servidor (FIREBASE_SERVICE_ACCOUNT)", 500);
   const sa = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT);
   const ahora = Math.floor(Date.now() / 1000);
   const cab = b64url(enc.encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
-  const cuerpo = b64url(enc.encode(JSON.stringify({ iss: sa.client_email, scope: "https://www.googleapis.com/auth/datastore",
+  const cuerpo = b64url(enc.encode(JSON.stringify({ iss: sa.client_email, scope: "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging",
     aud: "https://oauth2.googleapis.com/token", iat: ahora, exp: ahora + 3600 })));
   const pem = sa.private_key.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
   const clave = await crypto.subtle.importKey("pkcs8", Uint8Array.from(atob(pem), (x) => x.charCodeAt(0)),
@@ -93,11 +93,53 @@ function deFs(v) {
 const campos = (obj) => Object.fromEntries(Object.entries(obj).map(([k, x]) => [k, aFs(x)]));
 const doc = (d) => (d && d.name ? Object.assign(deFs({ mapValue: { fields: d.fields || {} } }), { _id: d.name.split("/").pop(), _ut: d.updateTime }) : null);
 
+// ---------- contador de consumo (lecturas y escrituras de Firestore) ----------
+export const USO = { lecturas: 0, escrituras: 0, porLiga: {} };
+function contar(url, cuerpo, j) {
+  const m = /documents\/ligas\/([a-z0-9-]+)/.exec(decodeURIComponent(url)) || (cuerpo && cuerpo.writes && /ligas\/([a-z0-9-]+)/.exec(JSON.stringify(cuerpo.writes[0] || {})));
+  const lid = m ? m[1] : "_general";
+  let n = 0, w = 0;
+  if (cuerpo && cuerpo.writes) w = cuerpo.writes.length;
+  else if (Array.isArray(j)) n = Math.max(1, j.filter((x) => x.document).length);
+  else if (j && j.documents) n = Math.max(1, j.documents.length);
+  else n = 1;
+  USO.lecturas += n; USO.escrituras += w;
+  const p = (USO.porLiga[lid] = USO.porLiga[lid] || { l: 0, e: 0 });
+  p.l += n; p.e += w;
+}
+// dia de cuota de Firebase (se reinicia a medianoche de California)
+export const diaCuota = () => new Date().toLocaleString("sv-SE", { timeZone: "America/Los_Angeles" }).slice(0, 10);
+
+export async function guardarUso(env) {
+  const l = USO.lecturas, e = USO.escrituras, pl = USO.porLiga;
+  USO.lecturas = 0; USO.escrituras = 0; USO.porLiga = {};
+  if (!l && !e) return;
+  const t = [{ fieldPath: "lecturas", increment: { integerValue: String(l) } }, { fieldPath: "escrituras", increment: { integerValue: String(e + 1) } },
+    { fieldPath: "peticiones", increment: { integerValue: "1" } }];
+  for (const [lid, v] of Object.entries(pl)) {
+    if (v.l) t.push({ fieldPath: `liga.\`${lid}\`.l`, increment: { integerValue: String(v.l) } });
+    if (v.e) t.push({ fieldPath: `liga.\`${lid}\`.e`, increment: { integerValue: String(v.e) } });
+  }
+  try {
+    await fetch(`${BASE}:commit`, { method: "POST", headers: { authorization: `Bearer ${await tokenServicio(env)}`, "content-type": "application/json" },
+      body: JSON.stringify({ writes: [{ update: { name: `${NOMBRE}/uso/${diaCuota()}`, fields: {} }, updateMask: { fieldPaths: [] }, updateTransforms: t }] }) });
+  } catch (err) { /* el contador nunca debe romper la web */ }
+}
+let usoCache = { t: 0, v: null };
+export async function usoHoy(env) {
+  if (Date.now() - usoCache.t < 60e3 && usoCache.v) return usoCache.v;
+  const d = await db.leer(env, `uso/${diaCuota()}`);
+  usoCache = { t: Date.now(), v: d || { lecturas: 0, escrituras: 0 } };
+  return usoCache.v;
+}
+export const LIMITES = { lecturas: 50000, escrituras: 20000, peticiones: 100000 };
+
 async function fs(env, metodo, url, cuerpo) {
   const r = await fetch(url, { method: metodo, headers: { authorization: `Bearer ${await tokenServicio(env)}`, "content-type": "application/json" },
     body: cuerpo ? JSON.stringify(cuerpo) : undefined });
-  if (r.status === 404) return null;
+  if (r.status === 404) { contar(url, null, null); return null; }
   const j = await r.json();
+  if (r.ok) contar(url, cuerpo, j);
   if (!r.ok) {
     const msg = j.error && j.error.message || "error";
     throw new Fallo(/FAILED_PRECONDITION|ALREADY_EXISTS|does not match|already exists/i.test(msg + (j.error && j.error.status)) ? "conflicto" : "Error de la base de datos: " + msg,
@@ -122,6 +164,8 @@ export const db = {
   // op: {poner: ruta, datos, soloSiNoExiste?} | {cambiar: ruta, datos} (merge de campos) | {borrar: ruta}
   async lote(env, ops) {
     const writes = ops.map((o) => {
+      if (o.incrementar) return { update: { name: `${NOMBRE}/${o.incrementar}`, fields: {} }, updateMask: { fieldPaths: [] },
+        updateTransforms: [{ fieldPath: o.campo, increment: { integerValue: String(o.n || 1) } }] };
       if (o.borrar) return o.version ? { delete: `${NOMBRE}/${o.borrar}`, currentDocument: { updateTime: o.version } } : { delete: `${NOMBRE}/${o.borrar}` };
       const w = { update: { name: `${NOMBRE}/${o.poner || o.cambiar}`, fields: campos(o.datos) } };
       if (o.version) w.currentDocument = { updateTime: o.version };
@@ -148,8 +192,9 @@ export const db = {
 };
 
 // ---------- datos estaticos de la web (los JSON que genera la importacion) ----------
-export async function estatico(context, nombre) {
-  const url = new URL(`/datos/${nombre}.json`, context.request.url);
+export async function estatico(context, nombre, lid) {
+  if (!/^[a-z0-9-]{2,40}$/.test(String(lid || ""))) return null;
+  const url = new URL(`/datos/${lid}/${nombre}.json`, context.request.url);
   const r = await context.env.ASSETS.fetch(new Request(url));
   return r.ok ? r.json() : null;
 }

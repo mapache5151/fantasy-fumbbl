@@ -44,8 +44,8 @@ function cajaOferta(tituloA, jugA, dineroA, tituloB, jugB, dineroB) {
 function proteccionTxt(p) {
   if (!p) return "";
   const t = [];
-  if (p.protegido_hasta && p.protegido_hasta > ahora()) t.push(`protegido ${restante(p.protegido_hasta)}`);
-  if (p.revancha_hasta && p.revancha_hasta > ahora()) t.push(`sin revancha ${restante(p.revancha_hasta)}`);
+  if (p.protegido_hasta && p.protegido_hasta > ahora()) t.push(`protegido frente a cláusulas y traspasos ${restante(p.protegido_hasta)}`);
+  if (p.revancha_hasta && p.revancha_hasta > ahora()) t.push(`protegido frente a traspasos y a la cláusula de ${esc(nickDe(p.revancha_uid))} ${restante(p.revancha_hasta)}`);
   return t.length ? ` · <span class="chip abierta">${t.join(" · ")}</span>` : "";
 }
 
@@ -95,7 +95,7 @@ function vistaMiEquipo() {
         <span style="color:${color};font-weight:700">${lesion ? `Lesionado: se pierde la jornada ${jor.n}${esConv ? " (convocado)" : ""}` : esConv ? "Convocado" : "No convocado"}</span>
         ${jor.cerrada || jugado.has(pid) ? `<span class="sub">${puntos === undefined ? "no jugó" : `${num(puntos)} pts`}${jor.cerrada && puntuaron.has(pid) ? " · contó" : ""}</span>` : ""}</label>
         ${filaJugador(pid, ` · cláusula ${k(p.clausula)}${proteccionTxt(p)}`)}
-        <div class="fila">${(p.protegido_hasta > ahora() || p.revancha_hasta > ahora()) ? "" : `<button class="btn sec" data-vender="${esc(pid)}">Venta rápida ${k(Math.round(precio(pid) * 0.8 * 10) / 10)}</button>`}
+        <div class="fila">${((p.protegido_hasta > ahora() && p.origen !== "subasta") || p.revancha_hasta > ahora()) ? "" : `<button class="btn sec" data-vender="${esc(pid)}">Venta rápida ${k(Math.round(precio(pid) * 0.8 * 10) / 10)}</button>`}
         <input class="corto" type="number" min="1" placeholder="k" data-blinda-k="${esc(pid)}"><button class="btn sec" data-blindar="${esc(pid)}">Blindar</button></div></div>`;
     }).join("") || `<p class="sub">No tienes jugadores.</p>`}</div>
     ${(yo.cementerio || []).length ? `<div class="caja" style="margin-top:14px"><h3>⚰ Cementerio</h3>
@@ -159,7 +159,8 @@ function vistaMercado() {
       ${d.movimientos.filter((m) => m.tipo !== "reparto").slice(0, 40).map((m) => `<div class="sub">${fecha(m.fecha)} · <b>${esc(nombreJ(m.pid))}</b>:
         ${{ subasta: `${esc(nickDe(m.a))} lo gana en subasta por ${k(m.precio)}`, venta: `${esc(nickDe(m.de))} lo vende rápido por ${k(m.precio)}`,
           clausula: `${esc(nickDe(m.a))} paga su cláusula (${k(m.precio)}) a ${esc(nickDe(m.de))}`, traspaso: `pasa de ${esc(nickDe(m.de))} a ${esc(nickDe(m.a))}`,
-          intercambio: `intercambio: de ${esc(nickDe(m.de))} a ${esc(nickDe(m.a))}`, expulsion: `queda libre (expulsión de ${esc(nickDe(m.de))})` }[m.tipo] || esc(m.tipo.replace("_", " "))}
+          intercambio: `intercambio: de ${esc(nickDe(m.de))} a ${esc(nickDe(m.a))}`,
+          baja_despedido: `despedido en FUMBBL; ${esc(nickDe(m.de))} recupera ${k(m.precio)}`, baja_muerto: `muere jugando para ${esc(nickDe(m.de))}`, expulsion: `queda libre (expulsión de ${esc(nickDe(m.de))})` }[m.tipo] || esc(m.tipo.replace("_", " "))}
         ${m.anulado ? ` <span class="chip muerto">anulado</span>` : ""}</div>`).join("") || `<p class="sub">Todavía no hay movimientos.</p>`}</div>`;
 }
 
@@ -167,6 +168,7 @@ function vistaMercado() {
 async function cargarChat() {
   try {
     const r = await api("chat?l=" + LIGA + (M.chatDesde ? "&desde=" + encodeURIComponent(M.chatDesde) : ""));
+    if (r.congelado) { M.congelado = r.congelado; if (M.chatTimer) { clearInterval(M.chatTimer); M.chatTimer = "parado"; } if (estado.vista === "chat") pintarChat(); return; }
     if (r.mensajes.length) {
       M.chat = M.chat.concat(r.mensajes).slice(-200);
       M.chatDesde = M.chat[M.chat.length - 1].fecha;
@@ -178,6 +180,7 @@ function pintarChat() {
   const caja = $("#chatCaja");
   if (!caja) return;
   const admin = C.yo && C.liga && (C.yo.superadmin || C.liga.admin_uid === C.user.uid || (C.liga.coadmins || []).includes(C.user.uid));
+  if (M.congelado) { caja.innerHTML = `<div class="aviso rojo">${esc(M.congelado)}</div>`; return; }
   caja.innerHTML = M.chat.map((m) => `<div class="msg"><b>${esc(m.nick)}</b> <span class="sub">${fecha(m.fecha)}</span>
     ${admin ? `<button class="btn sec" style="padding:1px 6px;font-size:11px" data-borrarmsg="${esc(m._id)}">borrar</button>` : ""}<div>${esc(m.texto)}</div></div>`).join("") || `<p class="sub">Todavía no hay mensajes.</p>`;
   caja.scrollTop = caja.scrollHeight;
@@ -284,6 +287,6 @@ window.trasPintarMercado = () => {
 };
 
 // los partidos hacen falta para saber quien ha jugado ya esta jornada
-fetch("datos/partidos.json?v=" + Date.now()).then((r) => (r.ok ? r.json() : {})).then((p) => { window.D.partidos = p; });
+fetch(`datos/${LIGA}/partidos.json?v=` + Date.now()).then((r) => (r.ok ? r.json() : {})).then((p) => { window.D.partidos = p; });
 
 window.VISTAS = Object.assign(window.VISTAS || {}, { mi_equipo: vistaMiEquipo, mercado: vistaMercado, chat: vistaChat });

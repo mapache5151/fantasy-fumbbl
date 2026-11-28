@@ -92,7 +92,7 @@
       "star player",
       "incentivos"
     ],
-    "muerte_despido_retirada": "sale de la plantilla sin recuperar dinero",
+    "muerte_despido_retirada": "muerte: sale sin recuperar dinero; despido o retirada: se devuelve el porcentaje indicado de su precio",
     "sustitucion_automatica": "si un titular sale de tu plantilla (robo con clausula, venta, muerte, despido), su hueco lo ocupa el suplente disponible de mas valor; solo afecta a partidos aun no jugados de la jornada",
     "sustitucion_criterio": "valor",
     "_opciones_sustitucion_criterio": [
@@ -101,7 +101,8 @@
     ],
     "maximo_de_tu_propio_equipo": 0,
     "_maximo_de_tu_propio_equipo": "Cuantos jugadores de tu propio equipo de FUMBBL puedes tener (0 = ninguno). Lo decide el admin. Solo aplica a quien dijo que participa en la liga.",
-    "_limites": "Sin limite de jugadores en plantilla (null = sin limite). Los 11 convocados siguen siendo los que puntuan; si tienes menos de 11, los huecos puntuan 0."
+    "_limites": "Sin limite de jugadores en plantilla (null = sin limite). Los 11 convocados siguen siendo los que puntuan; si tienes menos de 11, los huecos puntuan 0.",
+    "despido_devolucion_porcentaje": 75
   },
   "ingresos": {
     "_nota": "Lo que cobra cada manager al cerrarse cada jornada (en k)",

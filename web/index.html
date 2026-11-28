@@ -3,6 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1B2A41">
+<link rel="apple-touch-icon" href="icono-192.png">
+<link rel="icon" href="icono-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>FUMBBL Fantasy</title>
 <style>
   :root { --fondo:#141c2b; --panel:#1B2A41; --linea:#2c3d58; --texto:#E8ECF2; --suave:#9aa7ba; --oro:#C8962E; --verde:#4caf7a; --rojo:#e06c5c; }
@@ -76,6 +81,7 @@
   <span id="cuenta" class="cuenta"></span>
 </header>
 <nav id="pestanas">
+  <button data-v="ligas" id="pestLigas">Ligas</button>
   <button data-v="clasificacion" class="activo">Clasificación</button>
   <button data-v="jornadas">Jornadas</button>
   <button data-v="plantillas">Plantillas</button>
@@ -83,8 +89,11 @@
   <button data-v="contacto" id="pestContacto">Contacto</button>
 </nav>
 <main id="vista"><p class="sub">Cargando…</p></main>
+<script src="idioma.js"></script>
 <script src="app.js"></script>
 <script type="module" src="cuenta.js"></script>
 <script type="module" src="mercado.js"></script>
+<script type="module" src="ligas.js"></script>
+<script type="module" src="avisos.js"></script>
 </body>
 </html>

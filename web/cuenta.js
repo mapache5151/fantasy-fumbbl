@@ -12,7 +12,7 @@ const app = initializeApp({
   appId: "1:613206493240:web:76764445bf3ec3f5ea3ecd",
 });
 const auth = getAuth(app);
-export const LIGA = "fumbowl";
+export const LIGA = window.LIGA_ACTUAL || "fumbowl";
 export const C = { user: null, yo: null, liga: null, miembros: [], historial: [], cargando: false };
 
 export const $ = (s) => document.querySelector(s);
@@ -52,6 +52,7 @@ async function recargarTodo() {
   await recargarLiga();
   pintarCabecera();
   ponerPestanas();
+  if (C.liga && C.liga.nombre) { const ln = document.getElementById("liga"); if (ln) ln.textContent = C.liga.nombre; }
   if (C.user && C.yo && !C.yo.nick) pedirNick();
   if (C.yo && C.yo.nick) estado.manager = null;   // que Plantillas muestre la propia al entrar
   window.pintar();
@@ -60,10 +61,11 @@ async function recargarTodo() {
 function pintarCabecera() {
   const c = $("#cuenta");
   if (!c) return;
-  if (!C.user) { c.innerHTML = `<button class="btn" id="entrar">Entrar con Google</button>`; $("#entrar").onclick = entrar; return; }
+  if (!C.user) { c.innerHTML = `<button class="btn" id="entrar">Entrar con Google</button>`; $("#entrar").onclick = entrar; if (window.trasCabecera) window.trasCabecera(); return; }
   const nick = C.yo && C.yo.nick ? C.yo.nick : "sin nick";
   c.innerHTML = `<span class="sub">${esc(nick)}${C.yo && C.yo.superadmin ? " · superadmin" : ""}</span><button class="btn sec" id="salir">Salir</button>`;
   $("#salir").onclick = () => signOut(auth);
+  if (window.trasCabecera) window.trasCabecera();
 }
 
 async function entrar() {
@@ -100,7 +102,8 @@ function ponerPestanas() {
   const mm = miMiembro();
   if (mm && mm.estado === "aprobado") quiero.push(["mi_equipo", "Mi equipo"], ["mercado", "Mercado"], ["chat", "Chat"]);
   quiero.push(["mi_liga", "Mi liga"], ["historial", "Historial"]);
-  if (soyAdmin() || (C.yo && C.yo.superadmin)) quiero.push(["admin", "Admin"]);
+  if (soyAdmin()) quiero.push(["admin", "Admin"]);
+  if (C.yo && C.yo.superadmin) quiero.push(["superadmin", "Superadmin"]);
   nav.querySelectorAll("button[data-extra]").forEach((b) => b.remove());
   for (const [v, t] of quiero) {
     const b = document.createElement("button");
@@ -115,7 +118,7 @@ function ponerPestanas() {
 let equipos = null;
 async function cargarEquipos() {
   if (equipos) return equipos;
-  const r = await fetch("datos/partidos.json?v=" + Date.now());
+  const r = await fetch(`datos/${LIGA}/partidos.json?v=` + Date.now());
   const p = r.ok ? await r.json() : {};
   const e = {};
   for (const x of Object.values(p)) for (const l of ["local", "visitante"]) if (x[l]) e[x[l].id] = x[l];
@@ -187,11 +190,7 @@ function ajustesPlanos(obj, pre = "") {
 
 function vistaAdmin() {
   if (!C.yo) return `<div class="aviso">Entra con tu cuenta.</div>`;
-  if (!C.liga) {
-    if (C.yo.superadmin) return `<div class="caja"><h3>Abrir el fantasy de Fumbowl</h3><p>La liga todavía no existe en la base de datos. Al crearla quedarás como admin.</p>
-      <button class="btn" id="crearLiga">Crear liga Fumbowl 2026</button></div>`;
-    return `<div class="aviso">Esta liga todavía no está abierta.</div>`;
-  }
+  if (!C.liga) return `<div class="aviso">Esta liga no existe. El superadmin puede crearla desde la pestaña Superadmin.</div>`;
   if (!soyAdmin()) return `<div class="aviso">No eres admin de esta liga.</div>`;
   const pend = C.miembros.filter((m) => m.estado === "pendiente");
   const act = C.miembros.filter((m) => m.estado === "aprobado");
@@ -254,15 +253,8 @@ async function accionAdmin(acc, uid) {
 // enganches despues de pintar cada vista
 window.trasPintar = () => {
   if (window.trasPintarMercado) window.trasPintarMercado();
+  if (window.trasPintarLigas) window.trasPintarLigas();
   const n = $("#abrirNick"); if (n) n.onclick = pedirNick;
-  const cl = $("#crearLiga");
-  if (cl) cl.onclick = async () => {
-    try {
-      const cierres = {};
-      await api("superadmin", { accion: "crear_liga", id: LIGA, nombre: "Fumbowl 2026", grupo: 13713, cierres });
-      aviso("Liga creada"); await recargarTodo();
-    } catch (e) { aviso(e.message); }
-  };
   document.querySelectorAll("[data-acc]").forEach((b) => (b.onclick = () => accionAdmin(b.dataset.acc, b.dataset.uid)));
   document.querySelectorAll("[data-guardar]").forEach((b) => (b.onclick = async () => {
     const r = b.dataset.guardar;

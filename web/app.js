@@ -1,11 +1,21 @@
 // FUMBBL Fantasy - web de consulta (fase 1). Lee los JSON que genera el importador.
 const D = {};
 window.D = D;
+// liga que se esta viendo: ?l=<id> en la direccion, o la ultima vista
+const LIGA_ACTUAL = (() => {
+  let l = new URLSearchParams(location.search).get("l");
+  try { if (l) localStorage.setItem("liga", l); else l = localStorage.getItem("liga"); } catch (e) { /* sin almacenamiento */ }
+  return /^[a-z0-9-]{2,40}$/.test(l || "") ? l : "fumbowl";
+})();
+window.LIGA_ACTUAL = LIGA_ACTUAL;
+// si nunca se ha elegido liga, se empieza en la lista de ligas
+const PRIMERA_VEZ = (() => { try { return !new URLSearchParams(location.search).get("l") && !localStorage.getItem("liga_vista"); } catch (e) { return false; } })();
+try { localStorage.setItem("liga_vista", "1"); } catch (e) { /* nada */ }
 const $ = (s) => document.querySelector(s);
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (v, d = 1) => (v === null || v === undefined ? "–" : Number(v).toLocaleString("es-ES", { maximumFractionDigits: d }));
 const k = (v) => (v === null || v === undefined ? "–" : num(v, 1) + "k");
-let estado = { vista: "clasificacion", jornada: null, manager: null, busca: "", division: "", orden: "tot", desc: true };
+let estado = { vista: PRIMERA_VEZ ? "ligas" : "clasificacion", jornada: null, manager: null, busca: "", division: "", orden: "tot", desc: true };
 // columnas ordenables de la pestana Jugadores: clave -> [titulo, valor para ordenar, descendente por defecto]
 const ORDEN = {
   nombre: ["Jugador", (x) => (x.j.nombre || "").toLowerCase(), false],
@@ -19,7 +29,7 @@ const ORDEN = {
 
 async function cargar(nombre, defecto) {
   try {
-    const r = await fetch(`datos/${nombre}.json?v=${Date.now()}`);
+    const r = await fetch(`datos/${LIGA_ACTUAL}/${nombre}.json?v=${Date.now()}`);
     return r.ok ? await r.json() : defecto;
   } catch (e) { return defecto; }
 }

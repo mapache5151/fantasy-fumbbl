@@ -1,0 +1,78 @@
+// Campanita de avisos, notificaciones al movil y boton para instalar la web como app.
+import { C, $, esc, fecha, aviso, api } from "./cuenta.js";
+
+const VAPID = "BOw_JvDicm0EGMht63y9hETGAOH6dW50ETkhLQsoqvp8PnJ8uxj8ghjw2MrZmZGFeqGBSFB242X6juVeSIgpFwQ";
+const A = { instalar: null };
+
+// ---------- service worker (app instalable + notificaciones) ----------
+let registro = null;
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").then((r) => { registro = r; }).catch(() => {});
+
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); A.instalar = e; pintarBotones(); });
+const esIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+const instalada = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+
+function pintarBotones() {
+  const c = $("#cuenta");
+  if (!c) return;
+  let caja = $("#botonesApp");
+  if (!caja) { caja = document.createElement("span"); caja.id = "botonesApp"; caja.style.cssText = "display:flex;gap:8px;align-items:center"; c.prepend(caja); }
+  const nuevos = (C.yo && C.yo.avisos_nuevos) || 0;
+  caja.innerHTML = `${!instalada() && (A.instalar || esIOS) ? `<button class="btn sec" id="instalarApp" title="Instalar la web como una app">📲 Instalar</button>` : ""}
+    ${C.user ? `<button class="btn sec" id="campana" title="Avisos" style="position:relative">🔔${nuevos ? `<span style="position:absolute;top:-6px;right:-6px;background:var(--rojo);color:#fff;border-radius:10px;font-size:11px;padding:0 6px">${nuevos}</span>` : ""}</button>` : ""}`;
+  const ia = $("#instalarApp");
+  if (ia) ia.onclick = async () => {
+    if (A.instalar) { A.instalar.prompt(); await A.instalar.userChoice; A.instalar = null; pintarBotones(); }
+    else modal(`<h3>Instalar en iPhone o iPad</h3><p>1. Abre esta web en <b>Safari</b>.</p><p>2. Pulsa el botón <b>Compartir</b> (el cuadrado con la flecha hacia arriba).</p>
+      <p>3. Elige <b>Añadir a pantalla de inicio</b>.</p><p class="sub">Las notificaciones en iPhone solo funcionan con la app instalada así (iOS 16.4 o posterior).</p>`);
+  };
+  const cp = $("#campana");
+  if (cp) cp.onclick = abrirAvisos;
+}
+
+function modal(html) {
+  const m = document.createElement("div");
+  m.className = "modal";
+  m.innerHTML = `<div class="caja" style="max-width:520px;max-height:80vh;overflow-y:auto">${html}<div class="fila"><button class="btn sec" data-cerrar>Cerrar</button></div></div>`;
+  m.onclick = (e) => { if (e.target === m || e.target.dataset.cerrar !== undefined) m.remove(); };
+  document.body.appendChild(m);
+  return m;
+}
+
+async function abrirAvisos() {
+  const m = modal(`<h3>Avisos</h3><div id="listaAvisos"><p class="sub">Cargando…</p></div><div id="cajaPush" class="fila"></div>`);
+  try {
+    const r = await api("avisos");
+    m.querySelector("#listaAvisos").innerHTML = r.avisos.length ? r.avisos.map((a) => `<div style="border-bottom:1px solid var(--linea);padding:6px 0;${a.leido ? "" : "font-weight:600"}">
+      ${esc(a.texto)}<div class="sub">${fecha(a.fecha)}${a.liga ? " · " + esc(a.liga) : ""}</div></div>`).join("") : `<p class="sub">No tienes avisos.</p>`;
+    if (C.yo && C.yo.avisos_nuevos) { await api("avisos_leidos", {}); C.yo.avisos_nuevos = 0; pintarBotones(); }
+  } catch (e) { m.querySelector("#listaAvisos").innerHTML = `<p class="sub">${esc(e.message)}</p>`; }
+  const cp = m.querySelector("#cajaPush");
+  if (!("Notification" in window) || !("serviceWorker" in navigator)) {
+    cp.innerHTML = `<span class="sub">${esIOS && !instalada() ? "Para recibir notificaciones en el móvil, instala primero la app (botón 📲 Instalar)." : "Este navegador no permite notificaciones."}</span>`;
+  } else if (Notification.permission === "granted") {
+    cp.innerHTML = `<span class="sub">✅ Notificaciones activadas en este dispositivo.</span>`;
+    activarPush(false);
+  } else if (Notification.permission === "denied") {
+    cp.innerHTML = `<span class="sub">Has bloqueado las notificaciones. Puedes permitirlas en los ajustes del navegador o del móvil.</span>`;
+  } else {
+    cp.innerHTML = `<button class="btn" id="activarPush">Recibir notificaciones en este dispositivo</button>`;
+    cp.querySelector("#activarPush").onclick = async () => { if (await activarPush(true)) cp.innerHTML = `<span class="sub">✅ Notificaciones activadas.</span>`; };
+  }
+}
+
+async function activarPush(pedir) {
+  try {
+    if (pedir && (await Notification.requestPermission()) !== "granted") { aviso("Sin permiso no se pueden enviar notificaciones"); return false; }
+    const reg = registro || (await navigator.serviceWorker.ready);
+    const { getApp } = await import("https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js");
+    const { getMessaging, getToken } = await import("https://www.gstatic.com/firebasejs/11.0.2/firebase-messaging.js");
+    const token = await getToken(getMessaging(getApp()), { vapidKey: VAPID, serviceWorkerRegistration: reg });
+    if (token) await api("push", { token });
+    return !!token;
+  } catch (e) { if (pedir) aviso("No se pudieron activar las notificaciones: " + (e.message || e)); return false; }
+}
+
+// se repinta cuando cambia la cabecera (entrar, salir, avisos nuevos)
+window.trasCabecera = pintarBotones;
+setTimeout(pintarBotones, 500);
