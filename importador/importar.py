@@ -24,15 +24,16 @@ def log(t):
 
 
 def primas(puntos, ing):
-    """Primas por puesto en la jornada. Los empatados se reparten las primas de los puestos que ocupan."""
+    """Primas por puesto en la jornada. Las primas no se acumulan: si a un puesto le tocan una prima de arriba y otra
+    de abajo (pasa con pocos managers), se cobra solo la mayor. Los empatados se reparten las primas de los puestos que ocupan."""
     n = len(puntos)
     por_puesto = [0.0] * n
     for i, v in enumerate(ing.get("primas_primeros", [])):
         if i < n:
-            por_puesto[i] += v
+            por_puesto[i] = max(por_puesto[i], v)
     for i, v in enumerate(ing.get("primas_ultimos", [])):
         if i < n:
-            por_puesto[n - 1 - i] += v
+            por_puesto[n - 1 - i] = max(por_puesto[n - 1 - i], v)
     orden = sorted(range(n), key=lambda m: -puntos[m])
     res = [0.0] * n
     i = 0
@@ -221,8 +222,11 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
     # jornadas cerradas por el admin: {ronda: fecha de cierre}. Los partidos de esa ronda jugados
     # despues del cierre no puntuan (asi no cambian ingresos ni primas ya cobrados).
     cierres = {str(r): None for r in a_mano} if isinstance(a_mano, list) else {str(k): v for k, v in a_mano.items()}
+    canceladas = set()
     if web:
         cierres.update({str(k): v for k, v in (web.get("cierres") or {}).items()})
+        # jornadas canceladas por el admin: no dan puntos de clasificacion, ni dinero, ni primas
+        canceladas = {str(n) for n in (web.get("canceladas") or [])}
 
     # puntos de cada jugador por jornada (y, en la fase 2, para el manager que lo tenia ese dia)
     pj = defaultdict(lambda: defaultdict(float))
@@ -247,7 +251,8 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
         if r == "None" or int(r) < primera:
             continue
         jornadas.append({"n": int(r), "jugados": c["jugados"], "total": c["total"],
-                         "cerrada": c["jugados"] == c["total"] or str(r) in cierres})
+                         "cerrada": c["jugados"] == c["total"] or str(r) in cierres or str(r) in canceladas,
+                         "cancelada": str(r) in canceladas})
     nombres = sorted(managers)
     tabla = {n: {"nombre": n, "equipo_fumbbl": managers[n].get("equipo_fumbbl"), "por_jornada": {}, "ingresos": {},
                  "saldo_inicial": managers[n].get("saldo_inicial", 0), "jornada_alta": managers[n].get("jornada_alta", primera)}
@@ -265,7 +270,7 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
         pts, pts_clas = [], []
         for n in nombres:
             m = managers[n]
-            if j["n"] < m.get("jornada_alta", primera):
+            if j["n"] < m.get("jornada_alta", primera) or j.get("cancelada"):
                 p = None
             else:
                 p = round(pm[n].get(r, 0) if dueno else sum(puntos_jugadores.get(pid, {}).get(r, 0) for pid in m["jugadores"]), 2)
@@ -295,7 +300,7 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
         t["valor_plantilla"] = round(sum(jugadores[pid]["coste"] for pid in managers[n]["jugadores"]
                                          if jugadores.get(pid, {}).get("estado") == "activo") / 1000)
         t["jugadores"] = managers[n]["jugadores"]
-        t["puntuaron"] = {r: sorted(set(v)) for r, v in puntuaron[n].items() if int(r) >= t["jornada_alta"]}
+        t["puntuaron"] = {r: sorted(set(v)) for r, v in puntuaron[n].items() if int(r) >= t["jornada_alta"] and r not in canceladas}
     orden = sorted(tabla.values(), key=lambda t: -t["total"])
     for i, t in enumerate(orden, 1):
         t["puesto"] = i

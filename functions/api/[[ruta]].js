@@ -128,7 +128,7 @@ async function exportar(env, lid) {
   const [miembros, plantillas, movimientos, alineaciones] = await Promise.all([
     db.lista(env, `ligas/${lid}/miembros`), db.lista(env, `ligas/${lid}/plantillas`), db.lista(env, `ligas/${lid}/movimientos`),
     db.lista(env, `ligas/${lid}/alineaciones`)]);
-  return { cierres: liga.cierres || {}, ajustes: liga.ajustes, miembros, plantillas, movimientos, alineaciones };
+  return { cierres: liga.cierres || {}, canceladas: Object.keys(liga.canceladas || {}).map(Number), ajustes: liga.ajustes, miembros, plantillas, movimientos, alineaciones };
 }
 
 // ---------------- historial ----------------
@@ -271,6 +271,26 @@ async function admin(context, u, b) {
       apunte(lid, u, nick, rol, (a === "cerrar_jornada" ? "cerró" : "reabrió") + " la jornada " + n,
         a === "cerrar_jornada" ? "Los partidos de esa jornada que se jueguen después no puntúan. Se aplica en la próxima importación." : "")]);
     return { ok: true, cierres };
+  }
+  // cancelar una jornada: no da puntos de clasificacion, ni dinero, ni primas (para empezar el fantasy en ligas ya empezadas)
+  if (a === "cancelar_jornada" || a === "restaurar_jornada") {
+    const n = parseInt(b.jornada, 10);
+    if (!(n >= 1 && n <= 99)) throw new Fallo("Número de jornada no válido");
+    const cierres = { ...(liga.cierres || {}) }, canceladas = { ...(liga.canceladas || {}) };
+    if (a === "cancelar_jornada") {
+      if (canceladas[n]) throw new Fallo("Esa jornada ya está cancelada");
+      const ahoraMadrid = new Date().toLocaleString("sv-SE", { timeZone: "Europe/Madrid" }).replace(" ", "T").slice(0, 16);
+      canceladas[n] = { fecha: ahoraIso(), cerro: !cierres[n] };   // si no estaba cerrada, se cierra ahora
+      if (!cierres[n]) cierres[n] = ahoraMadrid;
+    } else {
+      if (!canceladas[n]) throw new Fallo("Esa jornada no está cancelada");
+      if (canceladas[n].cerro) delete cierres[n];
+      delete canceladas[n];
+    }
+    await db.lote(env, [{ cambiar: `ligas/${lid}`, datos: { cierres, canceladas } },
+      apunte(lid, u, nick, rol, (a === "cancelar_jornada" ? "canceló" : "restauró") + " la jornada " + n,
+        a === "cancelar_jornada" ? "No cuenta para la clasificación ni da dinero ni primas. Se aplica en la próxima importación." : "Vuelve a contar normalmente desde la próxima importación.")]);
+    return { ok: true };
   }
   if (a === "ajuste") {
     // cambia un valor de las reglas: ruta tipo "ingresos.fijo_por_jornada"

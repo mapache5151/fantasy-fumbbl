@@ -40,7 +40,7 @@ export const INFO = {
   "ingresos.fijo_por_jornada": "Dinero fijo por cada jornada terminada.",
   "ingresos.por_punto": "Dinero por cada punto conseguido en la jornada.",
   "ingresos.primas_primeros": "Primas para el 1º, 2º, 3º… de la jornada (números separados por comas).",
-  "ingresos.primas_ultimos": "Primas para el último, penúltimo, antepenúltimo… de la jornada.",
+  "ingresos.primas_ultimos": "Primas para el último, penúltimo, antepenúltimo… de la jornada. No se acumulan: si a un puesto le tocan dos primas (pasa con pocos managers), cobra solo la mayor.",
   "ingresos.primas_solo_saldo_no_negativo": "Si está activo, quien tiene saldo negativo no cobra primas ni ocupa puesto.",
   "mercado.venta_rapida_porcentaje": "Porcentaje del precio que cobras al vender rápido un jugador.",
   "mercado.venta_rapida_toda_la_temporada": "Si está activo, la venta rápida se puede usar toda la temporada (si no, solo las 2 primeras semanas).",

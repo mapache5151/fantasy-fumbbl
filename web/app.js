@@ -112,9 +112,10 @@ function vistaJornadas() {
   const filas = (D.clas.managers || []).map((t) => ({ t, p: t.por_jornada[r], i: t.ingresos[r] }))
     .filter((x) => x.p !== null && x.p !== undefined).sort((a, b) => b.p - a.p);
   return `<div class="controles"><select id="selJornada">${js.map((x) => `<option value="${x.n}" ${String(x.n) === r ? "selected" : ""}>Jornada ${x.n}</option>`).join("")}</select>
-    <span class="chip ${j.cerrada ? "cerrada" : "abierta"}">${j.cerrada ? "Cerrada" : "En juego"}</span>
+    ${j.cancelada ? `<span class="chip muerto">Cancelada</span>` : `<span class="chip ${j.cerrada ? "cerrada" : "abierta"}">${j.cerrada ? "Cerrada" : "En juego"}</span>`}
     <span class="sub">${j.jugados} de ${j.total} partidos jugados</span></div>
-    ${filas.length ? `<div class="scroll"><table class="tabla"><thead><tr><th>#</th><th>Manager</th><th class="num">Puntos</th><th class="num">Cobra</th></tr></thead><tbody>
+    ${j.cancelada ? `<div class="aviso">El admin ha cancelado esta jornada: no cuenta para la clasificación ni da dinero ni primas. Los puntos de los jugadores se pueden ver igualmente en la pestaña Jugadores.</div>`
+    : filas.length ? `<div class="scroll"><table class="tabla"><thead><tr><th>#</th><th>Manager</th><th class="num">Puntos</th><th class="num">Cobra</th></tr></thead><tbody>
     ${filas.map((x, i) => `<tr class="clic" data-m="${esc(x.t.nombre)}"><td class="pos">${i + 1}</td><td>${esc(x.t.nombre)}</td><td class="num"><b>${num(x.p)}</b></td>
       <td class="num">${j.cerrada ? k(x.i) : '<span class="sub">al cerrar</span>'}</td></tr>`).join("")}</tbody></table></div>` : `<div class="aviso">Sin managers todavía.</div>`}`;
 }

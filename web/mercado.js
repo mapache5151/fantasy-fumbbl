@@ -50,7 +50,8 @@ function proteccionTxt(p) {
 }
 
 // ---------------- Mi equipo ----------------
-const jornadasLiga = () => ((window.D.clas && window.D.clas.jornadas) || []).map((j) => ({ ...j, cerrada: j.cerrada || !!((C.liga && C.liga.cierres) || {})[j.n] }));
+const jornadasLiga = () => ((window.D.clas && window.D.clas.jornadas) || []).map((j) => ({ ...j, cerrada: j.cerrada || !!((C.liga && C.liga.cierres) || {})[j.n],
+  cancelada: j.cancelada || !!((C.liga && C.liga.canceladas) || {})[j.n] }));
 
 // convocatoria vigente para una jornada: la suya, o la de la jornada anterior mas cercana
 function convocatoria(pl, n) {
@@ -84,7 +85,7 @@ function vistaMiEquipo() {
         <div class="sub">Pujado</div><div style="font-size:20px;font-weight:700;color:var(--oro)">${k(yo.comprometido || 0)}</div></div></div>
     <p class="sub">«Pujado» es el dinero de las subastas que vas ganando: queda reservado y no se puede usar en ofertas, cláusulas ni blindajes hasta que termine la subasta o te superen.</p>
     ${yo.disponible < 0 ? `<div class="aviso rojo">Estás en negativo: no puedes fichar ni pujar, puntúas a la mitad en la clasificación y no cobras primas hasta que vuelvas a positivo.</div>` : ""}</p>
-    <div class="fila"><span>Convocatoria de la</span><select id="selJornadaConv">${js.map((j) => `<option value="${j.n}" ${j.n === jor.n ? "selected" : ""}>jornada ${j.n}${j.cerrada ? " (terminada)" : j.n === M.datos.jornada_actual ? " (en juego)" : ""}</option>`).join("")}</select>
+    <div class="fila"><span>Convocatoria de la</span><select id="selJornadaConv">${js.map((j) => `<option value="${j.n}" ${j.n === jor.n ? "selected" : ""}>jornada ${j.n}${j.cancelada ? " (cancelada)" : j.cerrada ? " (terminada)" : j.n === M.datos.jornada_actual ? " (en juego)" : ""}</option>`).join("")}</select>
       ${jor.cerrada ? `<span class="chip cerrada">terminada · ${ptsJor === null || ptsJor === undefined ? "no participabas" : num(ptsJor) + " puntos"}</span>`
         : `<button class="btn" id="guardarConv">Guardar convocados</button> <span class="sub" id="cuentaConv">${[...conv].filter((p) => jug.includes(p)).length}/11</span>`}</div>
     <p class="sub">${jor.cerrada ? "Jornada terminada: los convocados están bloqueados. Se muestran los puntos de cada jugador en esa jornada."

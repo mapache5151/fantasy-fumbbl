@@ -269,9 +269,11 @@ function vistaAdmin() {
       ${m.uid !== C.liga.admin_uid ? b("expulsar", m.uid, "Expulsar", "peligro") : ""}</div>`).join("") || `<p class="sub">Todavía no hay managers.</p>`}
     ${exp.length ? `<p class="sub">Expulsados: ${exp.map((m) => `${esc(m.nick)} ${m.readmitible ? "(puede volver)" : b("readmitir", m.uid, "Permitir volver")}`).join(" · ")}</p>` : ""}</div>
   <div class="caja"><h3>Jornadas</h3><p class="sub">Cierra una jornada si quedan partidos suspendidos. Los partidos de esa jornada jugados después no puntúan. Se aplica en la próxima actualización de datos.</p>
-    ${jornadas.map((j) => `<div class="fila">Jornada ${j.n}: ${j.jugados}/${j.total} jugados
-      ${cierres[j.n] ? `<span class="chip cerrada">cerrada a mano ${esc(cierres[j.n].replace("T", " "))}</span>${b("abrir_jornada", j.n, "Reabrir")}`
-        : j.cerrada ? `<span class="chip cerrada">terminada</span>` : b("cerrar_jornada", j.n, "Dar por terminada")}</div>`).join("")}</div>
+    <p class="sub"><b>Cancelar jornada:</b> la jornada no da puntos de clasificación, ni dinero, ni primas a nadie. Sirve para empezar el fantasy en una liga que ya ha empezado. Los puntos de los jugadores se siguen viendo.</p>
+    ${jornadas.map((j) => { const canc = (C.liga.canceladas || {})[j.n]; return `<div class="fila">Jornada ${j.n}: ${j.jugados}/${j.total} jugados
+      ${canc ? `<span class="chip muerto">cancelada</span>${b("restaurar_jornada", j.n, "Restaurar")}`
+        : (cierres[j.n] ? `<span class="chip cerrada">cerrada a mano ${esc(cierres[j.n].replace("T", " "))}</span>${b("abrir_jornada", j.n, "Reabrir")}`
+          : j.cerrada ? `<span class="chip cerrada">terminada</span>` : b("cerrar_jornada", j.n, "Dar por terminada")) + b("cancelar_jornada", j.n, "Cancelar jornada", "peligro")}</div>`; }).join("")}</div>
   <div class="caja"><h3>Ajustes de la liga</h3><p class="sub">Para listas (por ejemplo primas) escribe los números separados por comas. Los cambios quedan en el Historial.</p>
     ${Object.entries(SECCIONES).map(([sec, titulo]) => {
       const filas = ajustesPlanos(mezclar(REGLAS_BASE || {}, C.liga.ajustes)).filter(([r]) => r.startsWith(sec + ".") && INFO[r]);
@@ -294,9 +296,11 @@ async function accionAdmin(acc, uid) {
   const nom = m ? m.nick : uid;
   const textos = { aprobar: `¿Aprobar a ${nom}? Recibirá 11 jugadores al azar.`, rechazar: `¿Rechazar la solicitud de ${nom}?`,
     expulsar: `¿Expulsar a ${nom}? Sus jugadores quedarán libres y su dinero y su clasificación desaparecerán. No se puede deshacer.`,
-    ceder: `¿Ceder el puesto de admin a ${nom}? Dejarás de ser admin.`, cerrar_jornada: `¿Dar por terminada la jornada ${uid}?`, abrir_jornada: `¿Reabrir la jornada ${uid}?` };
+    ceder: `¿Ceder el puesto de admin a ${nom}? Dejarás de ser admin.`, cerrar_jornada: `¿Dar por terminada la jornada ${uid}?`, abrir_jornada: `¿Reabrir la jornada ${uid}?`,
+    cancelar_jornada: `¿Cancelar la jornada ${uid}? No dará puntos de clasificación, ni dinero, ni primas a nadie. Se puede restaurar después.`,
+    restaurar_jornada: `¿Restaurar la jornada ${uid}? Volverá a contar para la clasificación y el dinero.` };
   const cuerpo = { liga: LIGA, accion: acc, uid };
-  if (acc === "cerrar_jornada" || acc === "abrir_jornada") { cuerpo.jornada = uid; delete cuerpo.uid; }
+  if (["cerrar_jornada", "abrir_jornada", "cancelar_jornada", "restaurar_jornada"].includes(acc)) { cuerpo.jornada = uid; delete cuerpo.uid; }
   if (acc === "nick") { const n = prompt(`Nuevo nick para ${nom}:`, nom); if (!n) return; cuerpo.nick = n; }
   else if (textos[acc] && !confirm(textos[acc])) return;
   try {
