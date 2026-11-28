@@ -24,7 +24,7 @@
   .aviso { background:var(--panel); border-left:4px solid var(--oro); padding:12px 14px; border-radius:6px; margin-bottom:14px; color:var(--suave); }
   .controles { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:12px; align-items:center; }
   select, input { background:var(--panel); color:var(--texto); border:1px solid var(--linea); border-radius:6px; padding:8px 10px; font-size:15px; }
-  .tabla { width:100%; border-collapse:collapse; background:var(--panel); border-radius:8px; overflow:hidden; }
+  .tabla { width:100%; border-collapse:collapse; background:var(--panel); }   /* sin overflow:hidden: en Safari recortaba las columnas en vez de dejar deslizar */
   .tabla th, .tabla td { padding:9px 10px; text-align:left; border-bottom:1px solid var(--linea); }
   .tabla th { color:var(--suave); font-weight:600; font-size:13px; text-transform:uppercase; letter-spacing:.3px; }
   .tabla th.ordenable { cursor:pointer; user-select:none; }
@@ -38,7 +38,7 @@
   .chip.cerrada { background:var(--verde); color:#0d1a12; } .chip.abierta { background:var(--oro); color:#1b1306; }
   .pos { color:var(--oro); font-weight:700; }
   .neg { color:var(--rojo); }
-  .scroll { overflow-x:auto; }
+  .scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; overscroll-behavior-x:contain; max-width:100%; }
   .cuenta { margin-left:auto; display:flex; gap:8px; align-items:center; }
   .btn { background:var(--oro); color:#1b1306; border:0; border-radius:6px; padding:7px 12px; font-weight:700; cursor:pointer; font-size:14px; }
   .btn.sec { background:transparent; color:var(--texto); border:1px solid var(--linea); }
@@ -70,7 +70,16 @@
   .tarjeta.gano { border-color:var(--verde); }
   input.corto { width:80px; }
   footer { text-align:center; color:var(--suave); font-size:12px; padding:20px; }
-  @media (max-width:640px) { .ocultar-movil { display:none; } .tabla th, .tabla td { padding:8px 6px; } }
+  footer a { color:inherit; }
+  /* en el movil las tablas no se recortan: se desliza a los lados para ver todas las columnas */
+  @media (max-width:900px) {
+    .tabla th, .tabla td { padding:8px 6px; }
+    .scroll { border-radius:8px; }
+    .scroll .tabla th { white-space:nowrap; }
+    .scroll .tabla.ancha { min-width:760px; }
+    .scroll .tabla.ancha td:first-child { max-width:200px; }
+    .scroll .tabla.ancha th:first-child, .scroll .tabla.ancha td:first-child { position:sticky; left:0; z-index:1; background:var(--panel); box-shadow:2px 0 4px rgba(0,0,0,.35); }
+  }
 </style>
 </head>
 <body>
@@ -89,6 +98,7 @@
   <button data-v="contacto" id="pestContacto">Contacto</button>
 </nav>
 <main id="vista"><p class="sub">Cargando…</p></main>
+<footer>Gracias a <a href="https://fumbbl.com" target="_blank" rel="noopener">FUMBBL</a> por permitirnos usar sus sprites y a Fumbowl por apoyar el proyecto.</footer>
 <script src="idioma.js"></script>
 <script src="app.js"></script>
 <script type="module" src="cuenta.js"></script>

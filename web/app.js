@@ -94,7 +94,7 @@ function vistaClasificacion() {
   // jornada en juego: la ultima que ya tiene algun partido jugado
   const enJuego = jornadas.filter(j => j.jugados > 0);
   const ult = enJuego.length ? String(enJuego[enJuego.length - 1].n) : (jornadas.length ? String(jornadas[0].n) : null);
-  return `<div class="scroll"><table class="tabla"><thead><tr><th>#</th><th>Manager</th><th class="num">Puntos</th>
+  return `<div class="scroll"><table class="tabla ancha"><thead><tr><th>#</th><th>Manager</th><th class="num">Puntos</th>
     <th class="num ocultar-movil">J${ult ?? ""}</th><th class="num">Saldo</th><th class="num ocultar-movil">Plantilla</th></tr></thead><tbody>
     ${ms.map((t) => `<tr class="clic" data-m="${esc(t.nombre)}"><td class="pos">${t.puesto}</td><td>${esc(t.nombre)}</td>
       <td class="num"><b>${num(t.total)}</b></td><td class="num ocultar-movil">${num(ult ? t.por_jornada[ult] : null)}</td>
@@ -134,7 +134,7 @@ function vistaPlantillas() {
   }).sort((a, b) => b.tot - a.tot);
   return `<div class="controles"><select id="selManager">${ms.map((x) => `<option ${x.nombre === t.nombre ? "selected" : ""}>${esc(x.nombre)}</option>`).join("")}</select>
     <span class="sub">${t.puesto}º · ${num(t.total)} puntos · saldo ${k(t.saldo)} · plantilla ${k(t.valor_plantilla)}</span></div>
-    <div class="scroll"><table class="tabla"><thead><tr><th>Jugador</th><th class="ocultar-movil">Equipo</th><th class="num ocultar-movil">Precio</th>
+    <div class="scroll"><table class="tabla ancha"><thead><tr><th>Jugador</th><th class="ocultar-movil">Equipo</th><th class="num ocultar-movil">Precio</th>
     ${js.map((r) => `<th class="num">J${r}</th>`).join("")}<th class="num">Total</th></tr></thead><tbody>
     ${filas.map((f) => `<tr><td>${iconoJugador(f.j)}<b>${esc(f.j.nombre)}</b>${chipEstado(f.j)}<div class="sub">${esc(f.j.posicion || "")}</div>${statsJugador(f.j, f.pid)}</td>
       <td class="ocultar-movil">${esc(f.j.equipo_nombre || "")}<div class="sub">${esc(f.j.division || "")}</div></td>
@@ -162,7 +162,7 @@ function vistaJugadores() {
   return `<div class="controles"><input id="busca" placeholder="Buscar jugador, equipo o entrenador" value="${esc(estado.busca)}">
     <select id="selDivision"><option value="">Todas las divisiones</option>${divisiones.map((d) => `<option ${d === estado.division ? "selected" : ""}>${esc(d)}</option>`).join("")}</select>
     <select id="selOrden">${Object.entries(ORDEN).map(([c, o]) => `<option value="${c}" ${c === estado.orden ? "selected" : ""}>Ordenar: ${o[0]}</option>`).join("")}</select></div>
-    <div class="scroll"><table class="tabla"><thead><tr>${th("nombre")}${th("equipo", "ocultar-movil")}${th("entrenador", "ocultar-movil")}${th("tot", "num")}
+    <div class="scroll"><table class="tabla ancha"><thead><tr>${th("nombre")}${th("equipo", "ocultar-movil")}${th("entrenador", "ocultar-movil")}${th("tot", "num")}
     ${th("media", "num ocultar-movil")}${th("precio", "num ocultar-movil")}${th("dueno")}</tr></thead><tbody>
     ${lista.map((x) => `<tr ${x.dueno ? `class="clic" data-m="${esc(x.dueno)}" title="Ver la plantilla de ${esc(x.dueno)}"` : ""}><td>${iconoJugador(x.j)}<b>${esc(x.j.nombre)}</b>${chipEstado(x.j)}<div class="sub">${esc(x.j.posicion || "")} · ${esc(x.j.raza || "")}</div>${statsJugador(x.j, x.pid)}</td>
       <td class="ocultar-movil">${esc(x.j.equipo_nombre || "")}<div class="sub">${esc(x.j.division || "")}</div></td>

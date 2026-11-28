@@ -77,7 +77,12 @@ function vistaMiEquipo() {
   const ofertas = yo.ofertas || [];
   const pendientes = ofertas.filter((o) => o.estado === "pendiente"), historial = ofertas.filter((o) => o.estado !== "pendiente");
   return `<div class="caja"><h3>${esc(yo.nick)}</h3>
-    <p>Dinero disponible: <b>${k(yo.disponible)}</b>${yo.comprometido ? ` <span class="sub">(${k(yo.comprometido)} comprometidos en pujas que vas ganando)</span>` : ""}
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 10px">
+      <div style="background:var(--fondo);border:1px solid var(--linea);border-radius:10px;padding:8px 14px;min-width:130px">
+        <div class="sub">Disponible</div><div style="font-size:20px;font-weight:700;color:${yo.disponible - (yo.comprometido || 0) < 0 ? "var(--rojo)" : "var(--verde)"}">${k(r1(yo.disponible - (yo.comprometido || 0)))}</div></div>
+      <div style="background:var(--fondo);border:1px solid var(--linea);border-radius:10px;padding:8px 14px;min-width:130px">
+        <div class="sub">Pujado</div><div style="font-size:20px;font-weight:700;color:var(--oro)">${k(yo.comprometido || 0)}</div></div></div>
+    <p class="sub">«Pujado» es el dinero de las subastas que vas ganando: queda reservado y no se puede usar en ofertas, cláusulas ni blindajes hasta que termine la subasta o te superen.</p>
     ${yo.disponible < 0 ? `<div class="aviso rojo">Estás en negativo: no puedes fichar ni pujar, puntúas a la mitad en la clasificación y no cobras primas hasta que vuelvas a positivo.</div>` : ""}</p>
     <div class="fila"><span>Convocatoria de la</span><select id="selJornadaConv">${js.map((j) => `<option value="${j.n}" ${j.n === jor.n ? "selected" : ""}>jornada ${j.n}${j.cerrada ? " (terminada)" : j.n === M.datos.jornada_actual ? " (en juego)" : ""}</option>`).join("")}</select>
       ${jor.cerrada ? `<span class="chip cerrada">terminada · ${ptsJor === null || ptsJor === undefined ? "no participabas" : num(ptsJor) + " puntos"}</span>`
@@ -96,7 +101,9 @@ function vistaMiEquipo() {
         <span style="color:${color};font-weight:700">${lesion ? `Lesionado: se pierde la jornada ${jor.n}${esConv ? " (convocado)" : ""}` : esConv ? "Convocado" : "No convocado"}</span>
         ${jor.cerrada || jugado.has(pid) ? `<span class="sub">${puntos === undefined ? "no jugó" : `${num(puntos)} pts`}${jor.cerrada && puntuaron.has(pid) ? " · contó" : ""}</span>` : ""}</label>
         ${filaJugador(pid, ` · cláusula ${k(p.clausula)}${proteccionTxt(p)}`)}
-        <div class="fila">${((p.protegido_hasta > ahora() && p.origen !== "subasta") || p.revancha_hasta > ahora()) ? "" : `<button class="btn sec" data-vender="${esc(pid)}">Venta rápida ${k(Math.round(precio(pid) * 0.8 * 10) / 10)}</button>`}
+        ${p.venta ? `<div class="fila"><span class="chip abierta">En venta por ${k(p.venta.precio)}</span><button class="btn sec" data-quitarventa="${esc(pid)}">Quitar de la venta</button></div>` : ""}
+        <div class="fila">${((p.protegido_hasta > ahora() && p.origen !== "subasta") || p.revancha_hasta > ahora()) ? "" : `<button class="btn sec" data-vender="${esc(pid)}">Venta rápida ${k(ventaRapida(pid))}</button>`}
+        ${!p.venta && !(p.protegido_hasta > ahora()) && !(p.revancha_hasta > ahora()) ? `<button class="btn sec" data-ponerventa="${esc(pid)}">Poner en venta</button>` : ""}
         <input class="corto" type="number" min="1" placeholder="k" data-blinda-k="${esc(pid)}"><button class="btn sec" data-blindar="${esc(pid)}">Blindar</button></div></div>`;
     }).join("") || `<p class="sub">No tienes jugadores.</p>`}</div>
     ${(yo.cementerio || []).length ? `<div class="caja" style="margin-top:14px"><h3>⚰ Cementerio</h3>
@@ -133,7 +140,17 @@ function vistaMercado() {
   const deRival = Object.entries(d.propiedad).filter(([, p]) => p.uid === M.rival).map(([pid]) => pid).sort((a, b) => precio(b) - precio(a));
   const misJug = yo ? yo.plantilla.jugadores || [] : [];
   const mc = (C.liga && C.liga.ajustes && C.liga.ajustes.mercado) || {};
-  return `<div class="caja"><h3>Subasta · ronda ${d.mercado.ronda || "-"}</h3>
+  const enVenta = Object.entries(d.propiedad).filter(([, p]) => p.venta).sort((a, b) => a[1].venta.precio - b[1].venta.precio);
+  return `<div class="caja"><h3>En venta</h3>
+    <p class="sub">Jugadores que sus dueños han puesto a la venta. Cualquiera puede comprarlos al momento por el precio indicado. Mientras no se venden, siguen jugando para su dueño.</p>
+    <div class="tarjetas">${enVenta.map(([pid, p]) => {
+      const mio = yo && p.uid === yo.uid;
+      return `<div class="tarjeta">${filaJugador(pid)}
+        <div class="sub">Lo vende <b>${esc(nickDe(p.uid))}</b> · <b style="color:var(--oro)">${k(p.venta.precio)}</b></div>
+        ${mio ? `<div class="fila"><span class="sub">Es tuyo</span><button class="btn sec" data-quitarventa="${esc(pid)}">Quitar de la venta</button></div>`
+          : yo ? `<div class="fila"><button class="btn" data-comprar="${esc(pid)}" data-precio="${p.venta.precio}">Comprar por ${k(p.venta.precio)}</button></div>` : ""}</div>`;
+    }).join("") || `<p class="sub">Ahora mismo no hay jugadores en venta.</p>`}</div></div>
+    <div class="caja" style="margin-top:14px"><h3>Subasta · ronda ${d.mercado.ronda || "-"}</h3>
     <p class="sub">Termina en ${d.mercado.fin_ronda ? restante(d.mercado.fin_ronda) : "-"}. Salida al ${mc.subasta_precio_salida_porcentaje || 85}% del precio; cada puja sube al menos un ${mc.subasta_subida_minima_porcentaje || 5}% (mínimo ${mc.subasta_subida_minima_k || 1}k).
     Si alguien puja en las últimas ${mc.subasta_prorroga_horas || 24}h, ese jugador se prorroga ${mc.subasta_prorroga_horas || 24}h más.${yo ? ` Tienes ${k(yo.disponible - yo.comprometido)} libres para pujar.` : ""}</p></div>
     <div class="tarjetas">${d.subastas.map((s) => {
@@ -171,7 +188,7 @@ function vistaMercado() {
       ${d.movimientos.filter((m) => m.tipo !== "reparto").slice(0, 40).map((m) => `<div class="sub">${fecha(m.fecha)} · <b>${esc(nombreJ(m.pid))}</b>:
         ${{ subasta: `${esc(nickDe(m.a))} lo gana en subasta por ${k(m.precio)}`, venta: `${esc(nickDe(m.de))} lo vende rápido por ${k(m.precio)}`,
           clausula: `${esc(nickDe(m.a))} paga su cláusula (${k(m.precio)}) a ${esc(nickDe(m.de))}`, traspaso: `pasa de ${esc(nickDe(m.de))} a ${esc(nickDe(m.a))}`,
-          intercambio: `intercambio: de ${esc(nickDe(m.de))} a ${esc(nickDe(m.a))}`,
+          intercambio: `intercambio: de ${esc(nickDe(m.de))} a ${esc(nickDe(m.a))}`, compra: `${esc(nickDe(m.a))} se lo compra a ${esc(nickDe(m.de))} por ${k(m.precio)}`,
           baja_despedido: `despedido en FUMBBL; ${esc(nickDe(m.de))} recupera ${k(m.precio)}`, baja_muerto: `muere jugando para ${esc(nickDe(m.de))}`, expulsion: `queda libre (expulsión de ${esc(nickDe(m.de))})` }[m.tipo] || esc(m.tipo.replace("_", " "))}
         ${m.anulado ? ` <span class="chip muerto">anulado</span>` : ""}</div>`).join("") || `<p class="sub">Todavía no hay movimientos.</p>`}</div>`;
 }
@@ -206,6 +223,8 @@ function vistaChat() {
   return `<div class="chat" id="chatCaja"><p class="sub">Cargando…</p></div>
     <div class="fila"><input id="chatTexto" maxlength="500" placeholder="Escribe un mensaje" style="flex:1"><button class="btn" id="chatEnviar">Enviar</button></div>`;
 }
+
+const r1 = (x) => Math.round(x * 10) / 10;
 
 // ---------------- contraoferta: ventana para cambiar jugadores y dinero de una oferta recibida ----------------
 function abrirContraoferta(id) {
@@ -252,6 +271,27 @@ async function hacer(ruta, cuerpo, ok) {
   catch (e) { aviso(e.message); }
 }
 
+const ventaRapida = (pid) => Math.round(precio(pid) * Number(((C.liga && C.liga.ajustes && C.liga.ajustes.mercado) || {}).venta_rapida_porcentaje || 80) / 100 * 10) / 10;
+
+// describe una oferta en una linea (para avisar de que se anularia)
+function descOferta(o) {
+  const yo = C.user && C.user.uid;
+  const da = [...o.doy.map(nombreJ), ...(o.dinero > 0 ? [k(o.dinero)] : [])].join(" + ") || "nada";
+  const pide = [...o.pido.map(nombreJ), ...(o.dinero < 0 ? [k(-o.dinero)] : [])].join(" + ") || "nada";
+  return o.de === yo ? `Tu oferta a ${o.para_nick}: das ${da} por ${pide}` : `Oferta de ${o.de_nick}: te da ${da} por ${pide}`;
+}
+
+// Antes de hacer la accion pregunta al servidor si anularia alguna oferta tuya; si es asi, lo dice y pide confirmar
+async function hacerConfirmando(ruta, cuerpo, pregunta, ok) {
+  let sim;
+  try { sim = await api(ruta, { liga: LIGA, ...cuerpo, simular: true }); } catch (e) { return aviso(e.message); }
+  const lista = (sim && sim.anularia) || [];
+  if (!pregunta && !lista.length) return hacer(ruta, cuerpo, ok);
+  const txt = (pregunta || "¿Seguro?") + (lista.length ? `\n\n⚠ Esto anulará ${lista.length === 1 ? "esta oferta" : `estas ${lista.length} ofertas`}:\n`
+    + lista.map((o) => `• ${descOferta(o)}\n   (${o.motivo})`).join("\n") : "");
+  if (confirm(txt)) hacer(ruta, cuerpo, ok);
+}
+
 window.trasPintarMercado = () => {
   // Mi equipo
   const sj = $("#selJornadaConv"); if (sj) sj.onchange = () => { M.jornada = Number(sj.value); window.pintar(); };
@@ -272,30 +312,48 @@ window.trasPintarMercado = () => {
   };
   document.querySelectorAll("[data-vender]").forEach((b) => (b.onclick = () => {
     const pid = b.dataset.vender;
-    if (confirm(`¿Vender a ${nombreJ(pid)} por el 80% de su precio? Quedará libre y saldrá en alguna subasta.`)) hacer("vender", { pid }, (r) => `Vendido por ${k(r.cobro)}`);
+    hacerConfirmando("vender", { pid }, `¿Vender a ${nombreJ(pid)} por ${k(ventaRapida(pid))}? Quedará libre y saldrá en alguna subasta.`, (r) => `Vendido por ${k(r.cobro)}`);
   }));
   document.querySelectorAll("[data-blindar]").forEach((b) => (b.onclick = () => {
     const pid = b.dataset.blindar;
     const v = Number(document.querySelector(`[data-blinda-k="${CSS.escape(pid)}"]`).value);
     if (!(v > 0)) return aviso("Escribe cuánto quieres invertir");
-    if (confirm(`¿Invertir ${v}k en blindar a ${nombreJ(pid)}?`)) hacer("blindar", { pid, k: v }, (r) => `Cláusula nueva: ${k(r.clausula)}`);
+    hacerConfirmando("blindar", { pid, k: v }, `¿Invertir ${v}k en blindar a ${nombreJ(pid)}?`, (r) => `Cláusula nueva: ${k(r.clausula)}`);
   }));
   document.querySelectorAll("[data-oferta]").forEach((b) => (b.onclick = () => {
     const txt = { aceptar: "¿Aceptar la oferta?", rechazar: "¿Rechazar la oferta?", cancelar: "¿Cancelar tu oferta?" }[b.dataset.resp];
     const caja = document.querySelector(`[data-msj="${CSS.escape(b.dataset.oferta)}"]`);
-    if (confirm(txt)) hacer("oferta", { id: b.dataset.oferta, respuesta: b.dataset.resp, mensaje: caja ? caja.value : "" }, () => "Hecho");
+    const cuerpo = { id: b.dataset.oferta, respuesta: b.dataset.resp, mensaje: caja ? caja.value : "" };
+    if (b.dataset.resp === "aceptar") hacerConfirmando("oferta", cuerpo, txt, () => "Hecho");
+    else if (confirm(txt)) hacer("oferta", cuerpo, () => "Hecho");
+  }));
+  // venta publica
+  document.querySelectorAll("[data-ponerventa]").forEach((b) => (b.onclick = () => {
+    const pid = b.dataset.ponerventa, minimo = ventaRapida(pid);
+    const v = prompt(`¿Por cuánto pones a ${nombreJ(pid)} en venta? Mínimo ${minimo}k (lo que te darían por la venta rápida). Mientras no se venda, sigue jugando para ti.`, String(Math.ceil(precio(pid))));
+    if (v === null) return;
+    const n = Number(String(v).replace(",", "."));
+    if (!(n >= minimo)) return aviso(`El precio mínimo es ${minimo}k`);
+    hacer("poner_venta", { pid, precio: n }, () => "Jugador puesto en venta");
+  }));
+  document.querySelectorAll("[data-quitarventa]").forEach((b) => (b.onclick = () => {
+    if (confirm(`¿Quitar a ${nombreJ(b.dataset.quitarventa)} de la venta?`)) hacer("poner_venta", { pid: b.dataset.quitarventa, quitar: true }, () => "Ya no está en venta");
+  }));
+  document.querySelectorAll("[data-comprar]").forEach((b) => (b.onclick = () => {
+    const pid = b.dataset.comprar, pr = Number(b.dataset.precio);
+    hacerConfirmando("comprar", { pid, precio: pr }, `¿Comprar a ${nombreJ(pid)} por ${k(pr)}? Pasará a ser tuyo al momento.`, (r) => `Fichado por ${k(r.precio)}`);
   }));
   document.querySelectorAll("[data-contra]").forEach((b) => (b.onclick = () => abrirContraoferta(b.dataset.contra)));
   // Mercado
   document.querySelectorAll("[data-pujar]").forEach((b) => (b.onclick = () => {
     const pid = b.dataset.pujar;
     const v = Number(document.querySelector(`[data-puja-k="${CSS.escape(pid)}"]`).value);
-    hacer("pujar", { pid, cantidad: v }, (r) => (r.prorroga ? "Puja hecha. Se prorroga 24h" : "Puja hecha"));
+    hacerConfirmando("pujar", { pid, cantidad: v }, null, (r) => (r.prorroga ? "Puja hecha. Se prorroga 24h" : "Puja hecha"));
   }));
   document.querySelectorAll("[data-clausula]").forEach((b) => (b.onclick = () => {
     const pid = b.dataset.clausula;
     const p = M.datos.propiedad[pid];
-    if (confirm(`¿Pagar la cláusula de ${nombreJ(pid)}: ${k(p.clausula)}? El jugador pasará a ser tuyo ya.`)) hacer("clausula", { pid }, (r) => `Fichado por ${k(r.precio)}`);
+    hacerConfirmando("clausula", { pid }, `¿Pagar la cláusula de ${nombreJ(pid)}: ${k(p.clausula)}? El jugador pasará a ser tuyo ya.`, (r) => `Fichado por ${k(r.precio)}`);
   }));
   const sr = $("#selRival"); if (sr) sr.onchange = () => { M.rival = sr.value; window.pintar(); };
   const eo = $("#enviarOferta");

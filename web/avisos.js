@@ -40,13 +40,32 @@ function modal(html) {
 }
 
 async function abrirAvisos() {
-  const m = modal(`<h3>Avisos</h3><div id="listaAvisos"><p class="sub">Cargando…</p></div><div id="cajaPush" class="fila"></div>`);
+  const m = modal(`<div class="fila" style="justify-content:space-between"><h3 style="margin:0">Avisos</h3><button class="btn sec" id="borrarTodos" style="display:none">🗑 Borrar todos</button></div>
+    <div id="listaAvisos"><p class="sub">Cargando…</p></div><div id="cajaPush" class="fila"></div>`);
+  const lista = m.querySelector("#listaAvisos"), bTodos = m.querySelector("#borrarTodos");
+  const vacio = () => { lista.innerHTML = `<p class="sub">No tienes avisos.</p>`; bTodos.style.display = "none"; };
   try {
     const r = await api("avisos");
-    m.querySelector("#listaAvisos").innerHTML = r.avisos.length ? r.avisos.map((a) => `<div style="border-bottom:1px solid var(--linea);padding:6px 0;${a.leido ? "" : "font-weight:600"}">
-      ${esc(a.texto)}<div class="sub">${fecha(a.fecha)}${a.liga ? " · " + esc(a.liga) : ""}</div></div>`).join("") : `<p class="sub">No tienes avisos.</p>`;
+    if (!r.avisos.length) vacio();
+    else {
+      bTodos.style.display = "";
+      lista.innerHTML = r.avisos.map((a) => `<div data-aviso="${esc(a._id)}" style="display:flex;gap:8px;align-items:flex-start;border-bottom:1px solid var(--linea);padding:6px 0;${a.leido ? "" : "font-weight:600"}">
+        <div style="flex:1">${esc(a.texto)}<div class="sub">${fecha(a.fecha)}${a.liga ? " · " + esc(a.liga) : ""}</div></div>
+        <button class="btn sec" data-borrar="${esc(a._id)}" title="Borrar este aviso" style="padding:2px 9px">✕</button></div>`).join("");
+      lista.querySelectorAll("[data-borrar]").forEach((b) => (b.onclick = async () => {
+        b.disabled = true;
+        try { await api("avisos_borrar", { id: b.dataset.borrar }); b.closest("[data-aviso]").remove(); if (!lista.querySelector("[data-aviso]")) vacio(); }
+        catch (e) { b.disabled = false; aviso(e.message); }
+      }));
+      bTodos.onclick = async () => {
+        if (!confirm("¿Borrar todos tus avisos? No se pueden recuperar.")) return;
+        bTodos.disabled = true;
+        try { await api("avisos_borrar", { todos: true }); vacio(); C.yo && (C.yo.avisos_nuevos = 0); pintarBotones(); }
+        catch (e) { aviso(e.message); } finally { bTodos.disabled = false; }
+      };
+    }
     if (C.yo && C.yo.avisos_nuevos) { await api("avisos_leidos", {}); C.yo.avisos_nuevos = 0; pintarBotones(); }
-  } catch (e) { m.querySelector("#listaAvisos").innerHTML = `<p class="sub">${esc(e.message)}</p>`; }
+  } catch (e) { lista.innerHTML = `<p class="sub">${esc(e.message)}</p>`; }
   const cp = m.querySelector("#cajaPush");
   if (!("Notification" in window) || !("serviceWorker" in navigator)) {
     cp.innerHTML = `<span class="sub">${esIOS && !instalada() ? "Para recibir notificaciones en el móvil, instala primero la app (botón 📲 Instalar)." : "Este navegador no permite notificaciones."}</span>`;

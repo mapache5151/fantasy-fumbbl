@@ -42,6 +42,20 @@ export async function avisosLeidos(env, uid) {
   await db.lote(env, [{ cambiar: `usuarios/${uid}`, datos: { avisos_nuevos: 0 } }]);
   return { ok: true };
 }
+// Borra un aviso (id) o todos los del usuario (todos: true)
+export async function borrarAvisos(env, uid, b) {
+  if (b.todos) {
+    const todos = await db.lista(env, `usuarios/${uid}/avisos`);
+    for (let i = 0; i < todos.length; i += 400)
+      await db.lote(env, todos.slice(i, i + 400).map((x) => ({ borrar: `usuarios/${uid}/avisos/${x._id}` })));
+    await db.lote(env, [{ cambiar: `usuarios/${uid}`, datos: { avisos_nuevos: 0 } }]);
+    return { ok: true, borrados: todos.length };
+  }
+  const id = String(b.id || "");
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return { ok: false };
+  await db.lote(env, [{ borrar: `usuarios/${uid}/avisos/${id}` }]);
+  return { ok: true, borrados: 1 };
+}
 export async function guardarToken(env, uid, token, quitar = false) {
   token = String(token || "");
   if (token.length < 20 || token.length > 400) return { ok: false };

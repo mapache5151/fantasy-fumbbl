@@ -1,8 +1,8 @@
 // API del fantasy: /api/<accion>. Todas las escrituras pasan por aqui (la base de datos no deja escribir desde el navegador).
 import { json, Fallo, usuario, db, estatico, ahoraIso, guardarUso, usoHoy, LIMITES } from "../_lib.js";
 import reglasBase from "../../reglas_fantasy.json";
-import { avisar, enviarPendientes, verAvisos, avisosLeidos, guardarToken } from "../_avisos.js";
-import { anularOfertas, leerMapa, opMapa, datosServidor, mantenimiento, convocar, pujar, venderRapido, blindar, pagarClausula, ofertar, responderOferta, verMercado, verChat, escribirChat } from "../_mercado.js";
+import { avisar, enviarPendientes, verAvisos, avisosLeidos, guardarToken, borrarAvisos } from "../_avisos.js";
+import { ponerEnVenta, comprarVenta, anularOfertas, leerMapa, opMapa, datosServidor, mantenimiento, convocar, pujar, venderRapido, blindar, pagarClausula, ofertar, responderOferta, verMercado, verChat, escribirChat } from "../_mercado.js";
 
 const FICHABLES = new Set(["Regular", "Big Guy"]);
 const NICK_OK = /^[A-Za-z0-9_.\-]{2,30}$/;
@@ -42,6 +42,7 @@ async function atender(context) {
     const b = await request.json().catch(() => ({}));
     if (accion === "registro") return json(await registro(env, u, b));
     if (accion === "avisos_leidos") return json(await avisosLeidos(env, u.uid));
+    if (accion === "avisos_borrar") return json(await borrarAvisos(env, u.uid, b));
     if (accion === "push") return json(await guardarToken(env, u.uid, b.token, !!b.quitar));
     if (accion === "solicitar") return json(await solicitar(context, u, b));
     if (accion === "admin") return json(await admin(context, u, b));
@@ -50,6 +51,8 @@ async function atender(context) {
     if (accion === "convocar") return json(await convocar(context, u, b));
     if (accion === "pujar") return json(await pujar(context, u, b));
     if (accion === "vender") return json(await venderRapido(context, u, b));
+    if (accion === "poner_venta") return json(await ponerEnVenta(context, u, b));
+    if (accion === "comprar") return json(await comprarVenta(context, u, b));
     if (accion === "blindar") return json(await blindar(context, u, b));
     if (accion === "clausula") return json(await pagarClausula(context, u, b));
     if (accion === "ofertar") return json(await ofertar(context, u, b));

@@ -194,6 +194,38 @@
     ["Contraoferta enviada", "Counter-offer sent"], ["Contraoferta", "Counter-offer"], ["contraofertada", "countered"], ["te hace una contraoferta:", "makes you a counter-offer:"],
     ["Cambia los jugadores o el dinero. La oferta original quedará en el historial como «contraofertada».", "Change the players or the money. The original offer will stay in the history as «countered»."],
     ["Mensaje para", "Message for"], ["Mensaje (opcional)", "Message (optional)"], ["(opcional)", "(optional)"], ["Pides a", "You ask from"],
+    ["Gracias a", "Thanks to"], ["por permitirnos usar sus sprites y a Fumbowl por apoyar el proyecto.", "for letting us use their sprites, and to Fumbowl for supporting the project."],
+    ["Reglas de la liga", "League rules"], ["Así está configurada esta liga. Solo el admin puede cambiar las reglas, y cada cambio queda en el Historial.", "This is how this league is set up. Only the admin can change the rules, and every change is recorded in the Log."],
+    ["Ajustes cambiados por el admin:", "Settings changed by the admin:"], ["(marcados en dorado, con el valor por defecto debajo).", "(marked in gold, with the default value below)."],
+    ["Cómo se ganan los puntos", "How points are scored"], ["Intercepción", "Interception"], ["Partido", "Match"], ["Balón", "Ball"], ["Violencia", "Violence"], ["Penalizaciones", "Penalties"],
+    ["Jugar el partido", "Playing the match"], ["Su equipo gana", "Their team wins"], ["Su equipo empata", "Their team draws"], ["Su equipo concede", "Their team concedes"],
+    ["Pase completado", "Completed pass"], ["Desvío de pase", "Deflected pass"], ["KO con placaje", "KO with a block"], ["KO con falta", "KO with a foul"],
+    ["Baja con placaje", "Casualty with a block"], ["Baja con falta", "Casualty with a foul"], ["Baja por otros medios", "Casualty by other means"],
+    ["Extra: la baja deja lesión permanente", "Extra: casualty causes a lasting injury"], ["Extra: la baja es una muerte", "Extra: casualty is a death"],
+    ["Extra: por cada subida del muerto", "Extra: per advancement of the dead player"], ["Extra: matar a un Star Player (cada 50k)", "Extra: killing a Star Player (per 50k)"],
+    ["Sufrir una lesión permanente", "Suffering a lasting injury"], ["Sufrir una lesión", "Suffering an injury"], ["Morir", "Dying"],
+    ["Expulsado por falta", "Sent off for fouling"], ["Expulsado por arma secreta", "Sent off for a secret weapon"], ["Cada turnover que provoca", "Each turnover caused"],
+    ["Un jugador solo puntúa para ti en las jornadas en que está entre tus 11 convocados.", "A player only scores for you in rounds where they are among your 11 called-up players."],
+    ["Todos los ajustes tienen su valor por defecto.", "All settings have their default value."],
+    ["🗑 Borrar todos", "🗑 Delete all"], ["Borrar este aviso", "Delete this notification"], ["¿Borrar todos tus avisos? No se pueden recuperar.", "Delete all your notifications? They can't be recovered."],
+    ["«Pujado» es el dinero de las subastas que vas ganando: queda reservado y no se puede usar en ofertas, cláusulas ni blindajes hasta que termine la subasta o te superen.", "«Bid» is the money in auctions you're winning: it is reserved and can't be used for offers, clauses or shielding until the auction ends or you're outbid."],
+    ["Disponible", "Available"], ["Pujado", "Bid"], ["ya no tiene dinero suficiente (le quedan", "no longer has enough money (has"], ["k libres y la oferta es de", "k free and the offer is"],
+    ["libres (descontando lo pujado)", "free (excluding money in bids)"], ["No tienes tanto dinero libre:", "You don't have that much free money:"], ["(descontando lo pujado)", "(excluding money in bids)"],
+    ["y solo tienes", "and you only have"],
+    ["Jugadores que sus dueños han puesto a la venta. Cualquiera puede comprarlos al momento por el precio indicado. Mientras no se venden, siguen jugando para su dueño.", "Players their owners have put up for sale. Anyone can buy them instantly at the listed price. Until sold, they keep playing for their owner."],
+    ["Ahora mismo no hay jugadores en venta.", "There are no players for sale right now."], ["En venta por", "For sale for"], ["Quitar de la venta", "Remove from sale"], ["Poner en venta", "Put up for sale"],
+    ["En venta", "For sale"], ["Lo vende", "Sold by"], ["Es tuyo", "It's yours"], ["Comprar por", "Buy for"], ["se lo compra a", "buys it from"],
+    ["Jugador puesto en venta", "Player put up for sale"], ["Ya no está en venta", "No longer for sale"], ["¿Quitar a", "Remove"], ["de la venta?", "from sale?"],
+    ["¿Por cuánto pones a", "How much do you want for"], ["en venta? Mínimo", "? Minimum"], ["(lo que te darían por la venta rápida). Mientras no se venda, sigue jugando para ti.", "(the quick-sale value). Until sold, the player keeps playing for you."],
+    ["El precio mínimo es", "The minimum price is"], ["(lo que te darían por la venta rápida)", "(the quick-sale value)"],
+    ["¿Comprar a", "Buy"], ["Pasará a ser tuyo al momento.", "They become yours instantly."], ["te ha comprado a", "bought from you"], ["ha comprado a", "bought"], ["en el mercado", "on the market"],
+    ["Ese jugador ya no está en venta", "That player is no longer for sale"], ["Ese jugador no está en venta", "That player is not for sale"],
+    ["está protegido frente a traspasos: todavía no se puede poner en venta", "is protected against transfers: it can't be put up for sale yet"],
+    ["El precio ha cambiado: ahora es", "The price has changed: it is now"], ["Recarga y vuelve a mirarlo", "Reload and check again"], ["Con saldo negativo no puedes fichar", "You can't sign players with a negative balance"],
+    ["Cuesta", "It costs"], ["la compra se cancela", "the purchase is cancelled"],
+    ["⚠ Esto anulará esta oferta:", "⚠ This will void this offer:"], ["⚠ Esto anulará estas", "⚠ This will void these"], ["ofertas:", "offers:"], ["¿Seguro?", "Are you sure?"],
+    [": das ", ": you give "], [": te da ", ": gives you "], [" por ", " for "],
+    ["Quedará libre y saldrá en alguna subasta.", "They'll become free and go to auction."],
     // ---- confirmaciones
     ["¿Aceptar la oferta?", "Accept the offer?"], ["¿Rechazar la oferta?", "Reject the offer?"], ["¿Cancelar tu oferta?", "Cancel your offer?"],
     ["¿Enviar la oferta a", "Send the offer to"], ["¿Pagar la cláusula de", "Pay the clause of"], ["El jugador pasará a ser tuyo ya.", "The player becomes yours right away."],
@@ -258,8 +290,9 @@
   function recorrer(nodo) {
     if (window.IDIOMA !== "en") return;
     if (nodo.nodeType === 3) { const n = traducir(nodo.nodeValue); if (n !== nodo.nodeValue) nodo.nodeValue = n; return; }
-    if (nodo.nodeType !== 1 || nodo.tagName === "SCRIPT" || nodo.tagName === "STYLE" || nodo.tagName === "TEXTAREA") return;
+    if (nodo.nodeType !== 1 || nodo.tagName === "SCRIPT" || nodo.tagName === "STYLE") return;
     for (const a of ["placeholder", "title"]) if (nodo.hasAttribute && nodo.hasAttribute(a)) { const n = traducir(nodo.getAttribute(a)); if (n !== nodo.getAttribute(a)) nodo.setAttribute(a, n); }
+    if (nodo.tagName === "TEXTAREA") return;   // lo que escribe el usuario no se traduce
     if (nodo.tagName === "INPUT" && (nodo.type === "button" || nodo.type === "submit")) nodo.value = traducir(nodo.value);
     for (const h of nodo.childNodes) recorrer(h);
   }

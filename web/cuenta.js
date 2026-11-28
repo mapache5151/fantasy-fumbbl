@@ -129,6 +129,60 @@ async function cargarEquipos() {
 }
 
 function vistaMiLiga() {
+  return cuentaMiLiga() + (C.liga ? reglasLiga() : "");
+}
+
+// Reglas de la liga en solo lectura: todos los managers (y visitantes) pueden verlas
+function reglasLiga() {
+  if (!REGLAS_BASE) return `<div class="caja"><h3>Reglas de la liga</h3><p class="sub">Cargando…</p></div>`;
+  const fmt = (x) => (Array.isArray(x) ? x.join(", ") : x === true ? "sí" : x === false ? "no" : x === null || x === undefined ? "sin límite" : String(x).replace(".", ","));
+  const todos = ajustesPlanos(mezclar(REGLAS_BASE, C.liga.ajustes));
+  const cambiados = todos.filter(([r, v]) => INFO[r] && valorBase(r) !== undefined && JSON.stringify(valorBase(r)) !== JSON.stringify(v)).length;
+  return `<div class="caja"><h3>Reglas de la liga</h3>
+    <p class="sub">Así está configurada esta liga. Solo el admin puede cambiar las reglas, y cada cambio queda en el Historial.
+    ${cambiados ? `Ajustes cambiados por el admin: ${cambiados} (marcados en dorado, con el valor por defecto debajo).` : "Todos los ajustes tienen su valor por defecto."}</p>
+    ${tablaPuntos(Object.fromEntries(todos))}
+    ${Object.entries(SECCIONES).map(([sec, titulo]) => {
+      if (sec === "puntos") return "";
+      const filas = todos.filter(([r]) => r.startsWith(sec + ".") && INFO[r]);
+      if (!filas.length) return "";
+      return `<details ${sec === "puntos" ? "open" : ""} style="margin-top:8px"><summary style="cursor:pointer;color:var(--oro);font-weight:600">${esc(titulo)}</summary>` + filas.map(([r, v]) => {
+        const def = valorBase(r);
+        const distinto = def !== undefined && JSON.stringify(def) !== JSON.stringify(v);
+        return `<div class="fila" style="border-bottom:1px solid var(--linea);padding:5px 0;align-items:flex-start;flex-wrap:nowrap">
+          <div style="flex:1">${esc(INFO[r])}${distinto ? `<div class="sub">por defecto: ${esc(fmt(def))}</div>` : ""}</div>
+          <b style="white-space:nowrap;${distinto ? "color:var(--oro)" : ""}">${esc(fmt(v))}</b></div>`;
+      }).join("") + `</details>`;
+    }).join("")}</div>`;
+}
+
+// tabla de puntos en tarjetas por grupos
+const GRUPOS_PUNTOS = [
+  ["Partido", "🏟", [["jugar_partido", "Jugar el partido"], ["victoria_equipo", "Su equipo gana"], ["empate_equipo", "Su equipo empata"], ["mvp", "MVP"], ["equipo_concede", "Su equipo concede"]]],
+  ["Balón", "🏈", [["touchdown", "Touchdown"], ["pase_completado", "Pase completado"], ["intercepcion", "Intercepción"], ["desvio", "Desvío de pase"]]],
+  ["Violencia", "💥", [["ko_causado_placaje", "KO con placaje"], ["ko_causado_falta", "KO con falta"], ["baja_causada_placaje", "Baja con placaje"], ["baja_causada_falta", "Baja con falta"],
+    ["baja_causada_otros_medios", "Baja por otros medios"], ["extra_lesion_grave_causada", "Extra: la baja deja lesión permanente"], ["extra_muerte_causada", "Extra: la baja es una muerte"],
+    ["extra_muerte_por_subida_del_muerto", "Extra: por cada subida del muerto"], ["extra_muerte_star_player_por_cada_50k", "Extra: matar a un Star Player (cada 50k)"]]],
+  ["Penalizaciones", "⚠", [["sufrir_lesion", "Sufrir una lesión"], ["sufrir_lesion_grave", "Sufrir una lesión permanente"], ["morir", "Morir"],
+    ["expulsado_falta", "Expulsado por falta"], ["expulsado_arma_secreta", "Expulsado por arma secreta"], ["turnover_propio", "Cada turnover que provoca"]]],
+];
+function tablaPuntos(aj) {
+  const num = (x) => (x > 0 ? "+" : x < 0 ? "−" : "") + String(Math.abs(x)).replace(".", ",");
+  return `<h4 style="margin:14px 0 8px;color:var(--oro)">Cómo se ganan los puntos</h4>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px">
+  ${GRUPOS_PUNTOS.map(([titulo, ico, filas]) => `<div style="background:var(--fondo);border:1px solid var(--linea);border-radius:10px;padding:10px 12px">
+    <div style="font-weight:700;margin-bottom:6px">${ico} ${esc(titulo)}</div>
+    ${filas.filter(([k]) => aj["puntos." + k] !== undefined).map(([k, txt]) => {
+      const v = Number(aj["puntos." + k]) || 0, def = valorBase("puntos." + k), cambiado = def !== undefined && Number(def) !== v;
+      const color = v > 0 ? "var(--verde)" : v < 0 ? "var(--rojo)" : "var(--suave)";
+      return `<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:4px 0;border-top:1px solid var(--linea);${v === 0 ? "opacity:.55" : ""}">
+        <span>${esc(txt)}${cambiado ? `<div class="sub">por defecto: ${num(Number(def))}</div>` : ""}</span>
+        <span style="min-width:46px;text-align:center;font-weight:700;border-radius:12px;padding:1px 8px;color:${cambiado ? "var(--oro)" : color};border:1px solid ${cambiado ? "var(--oro)" : color}">${num(v)}</span></div>`;
+    }).join("")}</div>`).join("")}</div>
+  <p class="sub" style="margin-top:6px">Un jugador solo puntúa para ti en las jornadas en que está entre tus 11 convocados.</p>`;
+}
+
+function cuentaMiLiga() {
   if (!C.user) return `<div class="aviso">Entra con tu cuenta de Google para unirte al fantasy.</div>`;
   if (!C.yo || !C.yo.nick) return `<div class="aviso">Primero elige tu nick. <button class="btn" id="abrirNick">Elegir nick</button></div>`;
   if (!C.liga) return `<div class="aviso">Esta liga todavía no está abierta.</div>`;
@@ -164,7 +218,7 @@ function vistaHistorial() {
 
 // valores por defecto (reglas base del servidor)
 let REGLAS_BASE = null;
-api("reglas_base").then((r) => { REGLAS_BASE = r; if (estado.vista === "admin") window.pintar(); }).catch(() => {});
+api("reglas_base").then((r) => { REGLAS_BASE = r; if (estado.vista === "admin" || estado.vista === "mi_liga") window.pintar(); }).catch(() => {});
 // reglas base + las de la liga (lo de la liga manda)
 function mezclar(base, liga) {
   if (!base || typeof base !== "object" || Array.isArray(base)) return liga === undefined ? base : liga;

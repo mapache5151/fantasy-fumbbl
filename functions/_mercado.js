@@ -163,7 +163,7 @@ export async function mantenimiento(context, lid, { forzar = false } = {}) {
         for (const mv of movs.filter((x) => x.pid === pid && !x.anulado && x.fecha > muerte)) {
           if (mv.tipo === "subasta" || mv.tipo === "reparto") suma(mv.a, mv.precio || 0);
           else if (mv.tipo === "venta") suma(mv.de, -(mv.precio || 0));
-          else if (["clausula", "traspaso", "intercambio"].includes(mv.tipo)) { suma(mv.a, mv.precio || 0); suma(mv.de, -(mv.recibido ?? mv.precio ?? 0)); }
+          else if (["clausula", "traspaso", "intercambio", "compra"].includes(mv.tipo)) { suma(mv.a, mv.precio || 0); suma(mv.de, -(mv.recibido ?? mv.precio ?? 0)); }
           ops.push({ cambiar: ruta(X, `movimientos/${mv._id}`), datos: { anulado: true, anulado_por: "muerte" } });
           mv.anulado = true;
           informe.push(`anulada ${mv.tipo} de ${j.nombre}`);
@@ -312,9 +312,40 @@ export async function pujar(context, u, b) {
   try {
     const opsP = [{ cambiar: ruta(X, `subastas/${pid}`), datos: { puja: cant, pujador: u.uid, pujador_nick: m.nick, fin, pujas: (s.pujas || 0) + 1 }, version: s._ut }];
     if (s.pujador && s.pujador !== u.uid) avisar(context, opsP, s.pujador, X.lid, `${m.nick} te ha superado la puja por ${nomJ(X, pid)}: ${cant}k`, "puja");
+    await anularSinFondos(context, X, opsP, u.uid, m.nick, r1(disponible(X, m) - ocupado - cant));
+    if (b.simular) return (context._push = [], simulado(opsP, u.uid));
     await db.lote(X.env, opsP);
   } catch (e) { if (e.status === 409) throw new Fallo("Alguien ha pujado a la vez. Recarga e inténtalo de nuevo"); throw e; }
   return { ok: true, fin, prorroga: fin !== s.fin };
+}
+
+// dinero comprometido en pujas que el manager va ganando, y dinero libre (saldo - pujado)
+async function pujado(X, uid) {
+  const s = await db.consulta(X.env, `ligas/${X.lid}`, "subastas", { filtros: [["pujador", "==", uid]] });
+  const ahora = ahoraIso();
+  return r1(s.filter((x) => x.fin > ahora).reduce((a, x) => a + (x.puja || 0), 0));
+}
+async function libre(X, m) { return r1(disponible(X, m) - (await pujado(X, m.uid || m._id))); }
+
+// Anula las ofertas pendientes que este manager ya no puede pagar con el dinero que le queda libre
+async function anularSinFondos(context, X, ops, uid, nick, queda, excepto = null) {
+  const ya = new Set(ops.map((o) => o.cambiar).filter(Boolean));
+  const pend = await db.consulta(X.env, `ligas/${X.lid}`, "ofertas", { filtros: [["estado", "==", "pendiente"]] });
+  for (const o of pend) {
+    if (o._id === excepto || ya.has(ruta(X, `ofertas/${o._id}`))) continue;
+    const paga = o.de === uid && o.dinero > 0 ? o.dinero : o.para === uid && o.dinero < 0 ? -o.dinero : 0;
+    if (!paga || paga <= queda) continue;
+    const motivo = `${nick} ya no tiene dinero suficiente (le quedan ${r1(Math.max(queda, 0))}k libres y la oferta es de ${paga}k)`;
+    ops.push({ cambiar: ruta(X, `ofertas/${o._id}`), datos: { estado: "anulada", motivo, respondida: ahoraIso() }, oferta: o, motivo });
+    avisar(context, ops, o.de, X.lid, `Tu oferta a ${o.para_nick} se ha anulado: ${motivo}`, "oferta");
+    avisar(context, ops, o.para, X.lid, `La oferta de ${o.de_nick} se ha anulado: ${motivo}`, "oferta");
+  }
+}
+
+// Modo "simular": no se guarda nada; se devuelve que ofertas tuyas se anularian si haces la accion
+function simulado(ops, uid) {
+  return { simulado: true, anularia: ops.filter((o) => o.oferta && (o.oferta.de === uid || o.oferta.para === uid))
+    .map((o) => ({ de: o.oferta.de, de_nick: o.oferta.de_nick, para: o.oferta.para, para_nick: o.oferta.para_nick, doy: o.oferta.doy || [], pido: o.oferta.pido || [], dinero: o.oferta.dinero || 0, motivo: o.motivo })) };
 }
 
 async function opsAnular(context, X, opciones) { const ops = []; await anularOfertas(context, X.env, X.lid, ops, opciones); return ops; }
@@ -333,16 +364,74 @@ export async function venderRapido(context, u, b) {
   const cobro = r1(X.precio(pid) * Number(mc.venta_rapida_porcentaje || 80) / 100);
   const pl = await db.leer(X.env, ruta(X, `plantillas/${u.uid}`));
   const P = { ...mapa.p }; delete P[pid];
-  try {
-    await db.lote(X.env, [
-      opMapa(X.lid, mapa, P),
-      { poner: ruta(X, `plantillas/${u.uid}`), datos: sinJugadores(pl, [pid]) },
-      { cambiar: ruta(X, `miembros/${u.uid}`), datos: { saldo: r1((m.saldo || 0) + cobro) }, version: m._ut },
-      mov(X, { pid, de: u.uid, a: null, tipo: "venta", precio: cobro }),
-      ...(await opsAnular(context, X, { pids: [pid], motivo: `${nomJ(X, pid)} se ha vendido` })),
-    ]);
-  } catch (e) { if (e.status === 409) throw new Fallo(CONFLICTO); throw e; }
+  const opsV = [
+    opMapa(X.lid, mapa, P),
+    { poner: ruta(X, `plantillas/${u.uid}`), datos: sinJugadores(pl, [pid]) },
+    { cambiar: ruta(X, `miembros/${u.uid}`), datos: { saldo: r1((m.saldo || 0) + cobro) }, version: m._ut },
+    mov(X, { pid, de: u.uid, a: null, tipo: "venta", precio: cobro }),
+    ...(await opsAnular(context, X, { pids: [pid], motivo: `${nomJ(X, pid)} se ha vendido` })),
+  ];
+  if (b.simular) return (context._push = [], simulado(opsV, u.uid));
+  try { await db.lote(X.env, opsV); } catch (e) { if (e.status === 409) throw new Fallo(CONFLICTO); throw e; }
   return { ok: true, cobro };
+}
+
+// ---------------- venta publica: el dueno pone precio y cualquiera puede comprarlo directamente ----------------
+export async function ponerEnVenta(context, u, b) {
+  const X = await contexto(context, b.liga);
+  await miembroActivo(X, u.uid);
+  const pid = String(b.pid);
+  const mapa = await leerMapa(X.env, X.lid);
+  const p = mapa.p[pid];
+  if (!p || p.uid !== u.uid) throw new Fallo("Ese jugador no es tuyo");
+  const P = { ...mapa.p, [pid]: { ...p } };
+  if (b.quitar) {
+    if (!p.venta) throw new Fallo("Ese jugador no está en venta");
+    delete P[pid].venta;
+  } else {
+    if (protegido(p) || sinRevancha(p)) throw new Fallo(`${nomJ(X, pid)} está protegido frente a traspasos: todavía no se puede poner en venta`);
+    if (!X.fichable(pid)) throw new Fallo("Ese jugador ya no está disponible");
+    const minimo = r1(X.precio(pid) * Number((X.aj.mercado || {}).venta_rapida_porcentaje || 80) / 100);
+    const precio = r1(Number(b.precio));
+    if (!(precio >= minimo)) throw new Fallo(`El precio mínimo es ${minimo}k (lo que te darían por la venta rápida)`);
+    P[pid].venta = { precio, fecha: ahoraIso() };
+  }
+  try { await db.lote(X.env, [opMapa(X.lid, mapa, P)]); } catch (e) { if (e.status === 409) throw new Fallo(CONFLICTO); throw e; }
+  return { ok: true };
+}
+
+export async function comprarVenta(context, u, b) {
+  const X = await contexto(context, b.liga);
+  const comprador = await miembroActivo(X, u.uid);
+  const pid = String(b.pid);
+  const mapa = await leerMapa(X.env, X.lid);
+  const p = mapa.p[pid];
+  if (!p || !p.venta) throw new Fallo("Ese jugador ya no está en venta");
+  if (p.uid === u.uid) throw new Fallo("Ya es tuyo");
+  if (!X.fichable(pid)) throw new Fallo(`${nomJ(X, pid)} ya no está disponible (muerte o despido en FUMBBL): la compra se cancela`);
+  const precio = r1(p.venta.precio);
+  if (b.precio !== undefined && r1(Number(b.precio)) !== precio) throw new Fallo(`El precio ha cambiado: ahora es ${precio}k. Recarga y vuelve a mirarlo`);
+  if (disponible(X, comprador) < 0) throw new Fallo("Con saldo negativo no puedes fichar");
+  const tengo = await libre(X, comprador);
+  if (tengo < precio) throw new Fallo(`Cuesta ${precio}k y solo tienes ${tengo}k libres (descontando lo pujado)`);
+  const [vendedor, plA, plB] = await Promise.all([miembroActivo(X, p.uid), db.leer(X.env, ruta(X, `plantillas/${p.uid}`)), db.leer(X.env, ruta(X, `plantillas/${u.uid}`))]);
+  const lim = comprobarLimites(X, comprador, (plB && plB.jugadores) || [], [pid]);
+  if (lim) throw new Fallo(lim);
+  const ahora = ahoraIso();
+  const ops = [
+    opMapa(X.lid, mapa, { ...mapa.p, [pid]: { uid: u.uid, desde: ahora, blindaje: 0, origen: "compra", protegido_hasta: sumarDias(ahora, Number((X.aj.clausulas || {}).proteccion_dias ?? 14)) } }),
+    { poner: ruta(X, `plantillas/${p.uid}`), datos: sinJugadores(plA, [pid]) },
+    { poner: ruta(X, `plantillas/${u.uid}`), datos: sinJugadores(plB, [], [pid]) },
+    { cambiar: ruta(X, `miembros/${u.uid}`), datos: { saldo: r1((comprador.saldo || 0) - precio) }, version: comprador._ut },
+    { cambiar: ruta(X, `miembros/${p.uid}`), datos: { saldo: r1((vendedor.saldo || 0) + precio) }, version: vendedor._ut },
+    mov(X, { pid, de: p.uid, a: u.uid, tipo: "compra", precio, recibido: precio }),
+  ];
+  await anularOfertas(context, X.env, X.lid, ops, { pids: [pid], motivo: `${comprador.nick} ha comprado a ${nomJ(X, pid)} en el mercado` });
+  await anularSinFondos(context, X, ops, u.uid, comprador.nick, r1(tengo - precio));
+  if (b.simular) return (context._push = [], simulado(ops, u.uid));
+  avisar(context, ops, p.uid, X.lid, `${comprador.nick} te ha comprado a ${nomJ(X, pid)} por ${precio}k`, "venta");
+  try { await db.lote(X.env, ops); } catch (e) { if (e.status === 409) throw new Fallo(CONFLICTO); throw e; }
+  return { ok: true, precio, a: vendedor.nick };
 }
 
 // ---------------- blindaje ----------------
@@ -355,14 +444,18 @@ export async function blindar(context, u, b) {
   const mapa = await leerMapa(X.env, X.lid);
   const p = mapa.p[pid];
   if (!p || p.uid !== u.uid) throw new Fallo("Ese jugador no es tuyo");
-  if (disponible(X, m) < k) throw new Fallo("No tienes tanto dinero");
+  const tengo = await libre(X, m);
+  if (tengo < k) throw new Fallo(`No tienes tanto dinero libre: ${tengo}k (descontando lo pujado)`);
   const coste = Number((X.aj.clausulas || {}).blindaje_coste_por_k_subido || 0.5);
   const sube = r1(k / coste);
   try {
-    await db.lote(X.env, [
+    const opsB = [
       opMapa(X.lid, mapa, { ...mapa.p, [pid]: { ...p, blindaje: r1((p.blindaje || 0) + sube) } }),
       { cambiar: ruta(X, `miembros/${u.uid}`), datos: { saldo: r1((m.saldo || 0) - k) }, version: m._ut },
-    ]);
+    ];
+    await anularSinFondos(context, X, opsB, u.uid, m.nick, r1(tengo - k));
+    if (b.simular) return (context._push = [], simulado(opsB, u.uid));
+    await db.lote(X.env, opsB);
   } catch (e) { if (e.status === 409) throw new Fallo("Ha cambiado algo a la vez. Recarga e inténtalo de nuevo"); throw e; }
   return { ok: true, clausula: precioClausula(X, pid, { blindaje: (p.blindaje || 0) + sube }) };
 }
@@ -386,7 +479,8 @@ export async function pagarClausula(context, u, b) {
   const plC = await db.leer(X.env, ruta(X, `plantillas/${u.uid}`));
   const limC = comprobarLimites(X, comprador, (plC && plC.jugadores) || [], [pid]);
   if (limC) throw new Fallo(limC);
-  if (disponible(X, comprador) < precio) throw new Fallo(`La cláusula es de ${precio}k y no te llega`);
+  const tengoC = await libre(X, comprador);
+  if (tengoC < precio) throw new Fallo(`La cláusula es de ${precio}k y solo tienes ${tengoC}k libres (descontando lo pujado)`);
   const vendedor = await db.leer(X.env, ruta(X, `miembros/${p.uid}`));
   const recibido = r1(precio * (1 - Number(c.porcentaje_que_se_pierde || 0) / 100));
   const [plA, plB] = await Promise.all([db.leer(X.env, ruta(X, `plantillas/${p.uid}`)), db.leer(X.env, ruta(X, `plantillas/${u.uid}`))]);
@@ -403,6 +497,8 @@ export async function pagarClausula(context, u, b) {
       ...(await opsAnular(context, X, { pids: [pid], motivo: `${comprador.nick} ha pagado la cláusula de ${nomJ(X, pid)}` })),
     ];
     avisar(context, opsC, p.uid, X.lid, `${comprador.nick} ha pagado la cláusula de ${nomJ(X, pid)} (${precio}k) y ahora es suyo. Recibes ${recibido}k`, "clausula");
+    await anularSinFondos(context, X, opsC, u.uid, comprador.nick, r1(tengoC - precio));
+    if (b.simular) return (context._push = [], simulado(opsC, u.uid));
     await db.lote(X.env, opsC);
   } catch (e) { if (e.status === 409) throw new Fallo("Ha cambiado algo a la vez. Recarga e inténtalo de nuevo"); throw e; }
   return { ok: true, precio, a: vendedor.nick };
@@ -419,7 +515,7 @@ export async function anularOfertas(context, env, lid, ops, { pids = [], uid = n
   for (const o of pend) {
     if (o._id === excepto) continue;
     if (!(uid && (o.de === uid || o.para === uid)) && ![...(o.doy || []), ...(o.pido || [])].some((p) => S.has(String(p)))) continue;
-    ops.push({ cambiar: `ligas/${lid}/ofertas/${o._id}`, datos: { estado: "anulada", motivo, respondida: ahoraIso() } });
+    ops.push({ cambiar: `ligas/${lid}/ofertas/${o._id}`, datos: { estado: "anulada", motivo, respondida: ahoraIso() }, oferta: o, motivo });
     avisar(context, ops, o.de, lid, `Tu oferta a ${o.para_nick} se ha anulado: ${motivo}`, "oferta");
     avisar(context, ops, o.para, lid, `La oferta de ${o.de_nick} se ha anulado: ${motivo}`, "oferta");
     n++;
@@ -479,8 +575,8 @@ async function validarOferta(X, o, de, para) {
   const l2 = comprobarLimites(X, para, ((plPara && plPara.jugadores) || []).filter((x) => !o.pido.includes(x)), o.doy);
   if (l1) throw new Fallo(`${de.nick}: ${l1}`);
   if (l2) throw new Fallo(`${para.nick}: ${l2}`);
-  if (o.dinero > 0 && disponible(X, de) < o.dinero) throw new Fallo(`${de.nick} no tiene ${o.dinero}k`);
-  if (o.dinero < 0 && disponible(X, para) < -o.dinero) throw new Fallo(`${para.nick} no tiene ${-o.dinero}k`);
+  if (o.dinero > 0 && (await libre(X, de)) < o.dinero) throw new Fallo(`${de.nick} no tiene ${o.dinero}k libres (descontando lo pujado)`);
+  if (o.dinero < 0 && (await libre(X, para)) < -o.dinero) throw new Fallo(`${para.nick} no tiene ${-o.dinero}k libres (descontando lo pujado)`);
   return mapa;
 }
 const nombre = (X, pid) => (X.J[pid] ? X.J[pid].nombre : pid);
@@ -540,6 +636,11 @@ export async function responderOferta(context, u, b) {
   avisar(context, ops, o.de, X.lid, conMensaje(`${o.para_nick} ha aceptado tu oferta`, msj), "oferta");
   await anularOfertas(context, X.env, X.lid, ops, { pids: [...o.doy, ...o.pido], excepto: o._id,
     motivo: `${[...o.doy, ...o.pido].map((p) => nomJ(X, p)).join(", ")} ya ha cambiado de equipo` });
+  if (o.dinero) {
+    const pagador = o.dinero > 0 ? de : para;
+    await anularSinFondos(context, X, ops, pagador.uid || pagador._id, pagador.nick, r1((await libre(X, pagador)) - Math.abs(o.dinero)), o._id);
+  }
+  if (b.simular) return (context._push = [], simulado(ops, u.uid));
   try { await db.lote(X.env, ops); } catch (e) { if (e.status === 409) throw new Fallo("Ha cambiado algo a la vez. Recarga e inténtalo de nuevo"); throw e; }
   return { ok: true };
 }
@@ -555,7 +656,7 @@ export async function verMercado(context, u, lid) {
     leerMapa(env, lid)]);
   const out = { mercado: X.liga.mercado || {}, subastas: subastas.sort((a, b) => (a.fin < b.fin ? -1 : 1)), movimientos: movs,
     propiedad: Object.fromEntries(Object.entries(mapa.p).map(([pid, p]) => [pid, { uid: p.uid, clausula: precioClausula(X, pid, p), protegido_hasta: p.protegido_hasta || null,
-      revancha_uid: p.revancha_uid || null, revancha_hasta: p.revancha_hasta || null, blindaje: p.blindaje || 0, origen: p.origen || null }])),
+      revancha_uid: p.revancha_uid || null, revancha_hasta: p.revancha_hasta || null, blindaje: p.blindaje || 0, origen: p.origen || null, venta: p.venta || null }])),
     primeras_semanas: enPrimerasSemanas(X), jornada_actual: jornadaActual(X) };
   if (u) {
     const m = await db.leer(env, ruta(X, `miembros/${u.uid}`));
