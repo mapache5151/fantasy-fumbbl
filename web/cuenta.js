@@ -65,7 +65,7 @@ function pintarCabecera() {
   if (!c) return;
   if (!C.user) { c.innerHTML = `<button class="btn" id="entrar">Entrar con Google</button>`; $("#entrar").onclick = entrar; if (window.trasCabecera) window.trasCabecera(); return; }
   const nick = C.yo && C.yo.nick ? C.yo.nick : "sin nick";
-  c.innerHTML = `<span class="sub">${esc(nick)}${C.yo && C.yo.superadmin ? " · superadmin" : ""}</span><button class="btn sec" id="salir">Salir</button>`;
+  c.innerHTML = `<span class="sub">${esc(nick)}</span><button class="btn sec" id="salir">Salir</button>`;
   $("#salir").onclick = () => signOut(auth);
   if (window.trasCabecera) window.trasCabecera();
 }
@@ -86,7 +86,7 @@ function pedirNick() {
   m.innerHTML = `<div class="caja"><h3>Elige tu nick</h3>
     <div class="aviso">Tu nick debe coincidir con tu nick de FUMBBL.</div>
     <div class="fila"><input id="nickNuevo" maxlength="30" placeholder="Tu nick de FUMBBL" style="flex:1"></div>
-    <p class="sub">Solo se puede elegir una vez. Si te equivocas, el superadmin puede cambiarlo.</p>
+    <p class="sub">Solo se puede elegir una vez. Si te equivocas, mapache515 puede cambiarlo.</p>
     <div class="fila"><button class="btn" id="nickOk">Guardar</button><button class="btn sec" id="nickNo">Ahora no</button></div></div>`;
   document.body.appendChild(m);
   $("#nickNo").onclick = () => m.remove();
@@ -105,7 +105,7 @@ function ponerPestanas() {
   if (mm && mm.estado === "aprobado") quiero.push(["mi_equipo", "Mi equipo"], ["mercado", "Mercado"], ["chat", "Chat"]);
   quiero.push(["mi_liga", "Mi liga"], ["historial", "Historial"]);
   if (soyAdmin()) quiero.push(["admin", "Admin"]);
-  if (C.yo && C.yo.superadmin) quiero.push(["superadmin", "Superadmin"]);
+  if (C.yo && C.yo.superadmin) quiero.push(["superadmin", "mapache515"]);
   nav.querySelectorAll("button[data-extra]").forEach((b) => b.remove());
   for (const [v, t] of quiero) {
     const b = document.createElement("button");
@@ -156,9 +156,9 @@ function vistaHistorial() {
     return `<p class="sub">Cargando…</p>`;
   }
   if (!C.historial.length) return `<div class="aviso">Todavía no hay acciones.</div>`;
-  return `<p class="sub">Todo lo que hacen el superadmin, el admin y los co-admins queda aquí, a la vista de todos.</p>
+  return `<p class="sub">Todo lo que hacen mapache515, el admin y los co-admins queda aquí, a la vista de todos.</p>
   <div class="scroll"><table class="tabla"><thead><tr><th>Fecha</th><th>Quién</th><th>Qué</th></tr></thead><tbody>
-  ${C.historial.map((h) => `<tr><td class="sub">${fecha(h.fecha)}</td><td><b>${esc(h.nick)}</b><div class="sub">${esc(h.rol)}</div></td>
+  ${C.historial.map((h) => `<tr><td class="sub">${fecha(h.fecha)}</td><td><b>${esc(h.nick)}</b>${h.rol === "superadmin" ? "" : `<div class="sub">${esc(h.rol)}</div>`}</td>
     <td>${esc(h.accion)}${h.detalle ? `<div class="sub">${esc(h.detalle)}</div>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
@@ -192,7 +192,7 @@ function ajustesPlanos(obj, pre = "") {
 
 function vistaAdmin() {
   if (!C.yo) return `<div class="aviso">Entra con tu cuenta.</div>`;
-  if (!C.liga) return `<div class="aviso">Esta liga no existe. El superadmin puede crearla desde la pestaña Superadmin.</div>`;
+  if (!C.liga) return `<div class="aviso">Esta liga no existe. mapache515 puede crearla desde su pestaña.</div>`;
   if (!soyAdmin()) return `<div class="aviso">No eres admin de esta liga.</div>`;
   const pend = C.miembros.filter((m) => m.estado === "pendiente");
   const act = C.miembros.filter((m) => m.estado === "aprobado");

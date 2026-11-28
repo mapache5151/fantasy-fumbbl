@@ -70,7 +70,7 @@ async function listaLigas(env) {
 
 // ---------------- consumo (solo superadmin) ----------------
 async function verUso(env, u) {
-  if (!esSuper(env, u)) throw new Fallo("Solo el superadmin", 403);
+  if (!esSuper(env, u)) throw new Fallo("Solo mapache515", 403);
   const docs = await db.consulta(env, "", "uso", { orden: ["__name__", "DESCENDING"], limite: 7 });
   return { limites: LIMITES, dias: docs.map((d) => ({ dia: d._id, lecturas: d.lecturas || 0, escrituras: d.escrituras || 0, peticiones: d.peticiones || 0, liga: d.liga || {} })) };
 }
@@ -93,7 +93,7 @@ async function perfil(env, u) {
 async function registro(env, u, b) {
   const nick = String(b.nick || "").trim();
   if (!NICK_OK.test(nick)) throw new Fallo("El nick debe tener entre 2 y 30 caracteres: letras, números, punto, guion o guion bajo");
-  if (await db.leer(env, `usuarios/${u.uid}`)) throw new Fallo("Ya tienes nick. Solo el superadmin puede cambiarlo");
+  if (await db.leer(env, `usuarios/${u.uid}`)) throw new Fallo("Ya tienes nick. Solo mapache515 puede cambiarlo");
   try {
     await db.lote(env, [
       { poner: `nicks/${nick.toLowerCase()}`, datos: { uid: u.uid }, soloSiNoExiste: true },
@@ -303,7 +303,7 @@ async function admin(context, u, b) {
     return { ok: true };
   }
   if (a === "nick") {
-    if (!sup) throw new Fallo("Solo el superadmin puede cambiar nicks", 403);
+    if (!sup) throw new Fallo("Solo mapache515 puede cambiar nicks", 403);
     return cambiarNick(env, lid, u, nick, b.uid, b.nick);
   }
   throw new Fallo("Acción desconocida");
@@ -371,7 +371,7 @@ async function repartir(context, lid, liga, m) {
     }
     if (sel.length === n && gasto <= presupuesto + 1e-9) elegidos = sel;
   }
-  if (!elegidos) throw new Fallo("No se ha encontrado un reparto que quepa en el presupuesto. Avisa al superadmin");
+  if (!elegidos) throw new Fallo("No se ha encontrado un reparto que quepa en el presupuesto. Avisa a mapache515");
 
   const total = Math.round(elegidos.reduce((s, x) => s + x.coste, 0) * 10) / 10;
   const saldo = Math.round((presupuesto - total) * 10) / 10;
@@ -398,7 +398,7 @@ async function repartir(context, lid, liga, m) {
 // ---------------- superadmin: crear liga ----------------
 async function superadmin(context, u, b) {
   const { env } = context;
-  if (!esSuper(env, u)) throw new Fallo("Solo el superadmin", 403);
+  if (!esSuper(env, u)) throw new Fallo("Solo mapache515", 403);
   const p = await perfil(env, u);
   if (b.accion === "crear_liga") {
     const nombre = String(b.nombre || "").trim().slice(0, 60);

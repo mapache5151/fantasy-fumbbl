@@ -49,7 +49,7 @@ function barra(v, lim) {
 }
 
 function vistaSuperadmin() {
-  if (!C.yo || !C.yo.superadmin) return `<div class="aviso">Solo el superadmin.</div>`;
+  if (!C.yo || !C.yo.superadmin) return `<div class="aviso">Solo mapache515.</div>`;
   if (!L.ligas) { cargarLigas(); return `<p class="sub">Cargando…</p>`; }
   if (!L.uso) cargarUso();
   const hoy = L.uso && L.uso.dias[0];
