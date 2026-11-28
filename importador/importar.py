@@ -5,6 +5,7 @@
 4) Calcula la clasificacion, los ingresos y las primas de los managers (clasificacion.json).
 """
 import datetime
+import json
 import os
 import sys
 import time
@@ -23,15 +24,16 @@ def log(t):
 
 
 def primas(puntos, ing):
-    """Primas por puesto en la jornada. Los empatados se reparten las primas de los puestos que ocupan."""
+    """Primas por puesto en la jornada. Las primas no se acumulan: si a un puesto le tocan una prima de arriba y otra
+    de abajo (pasa con pocos managers), se cobra solo la mayor. Los empatados se reparten las primas de los puestos que ocupan."""
     n = len(puntos)
     por_puesto = [0.0] * n
     for i, v in enumerate(ing.get("primas_primeros", [])):
         if i < n:
-            por_puesto[i] += v
+            por_puesto[i] = max(por_puesto[i], v)
     for i, v in enumerate(ing.get("primas_ultimos", [])):
         if i < n:
-            por_puesto[n - 1 - i] += v
+            por_puesto[n - 1 - i] = max(por_puesto[n - 1 - i], v)
     orden = sorted(range(n), key=lambda m: -puntos[m])
     res = [0.0] * n
     i = 0
@@ -48,16 +50,20 @@ def primas(puntos, ing):
 
 def importar_partidos(R, partidos, jugadores):
     liga = R["liga_fumbowl"]
-    nombres = {}
-    for t in F.get(f"{F.API}/group/tournaments/{liga['grupo_fumbbl']}") or []:
-        if isinstance(t, dict):
-            nombres[t.get("id")] = t.get("name")
+    nombres = dict(liga.get("nombres") or {})
+    if not nombres:
+        for t in F.get(f"{F.API}/group/tournaments/{liga['grupo_fumbbl']}") or []:
+            if isinstance(t, dict):
+                nombres[t.get("id")] = t.get("name")
     calendario = defaultdict(lambda: [0, 0])   # ronda -> [jugados, total]
+    # torneos que se suman despues (p. ej. playoffs en el mismo grupo): sus rondas van detras de las jornadas que ya habia
+    desf = {int(k): int(v) for k, v in (liga.get("desfases") or {}).items()}
     nuevos = 0
     for tid in liga["temporada_2026_torneos"]:
         cal = F.get(f"{F.API}/tournament/schedule/{tid}") or []
         for m in cal:
-            ronda = m.get("round")
+            ronda_t = m.get("round")
+            ronda = ronda_t + desf.get(int(tid), 0) if isinstance(ronda_t, int) else ronda_t
             res = m.get("result") or {}
             calendario[ronda][1] += 1
             if not res.get("id"):
@@ -73,7 +79,7 @@ def importar_partidos(R, partidos, jugadores):
                 continue
             jug, detalle, resumen = F.leer_partido(rep, R)
             g = rep.get("game", {})
-            partidos[mid] = {"torneo": tid, "division": nombres.get(tid, str(tid)), "ronda": ronda,
+            partidos[mid] = {"torneo": tid, "division": nombres.get(tid, str(tid)), "ronda": ronda, "ronda_torneo": ronda_t,
                              "fecha": str(g.get("finished") or g.get("started") or "")[:16], "replay": rid,
                              "local": resumen["local"], "visitante": resumen["visitante"], "detalle": detalle}
             fecha = partidos[mid]["fecha"]
@@ -90,6 +96,7 @@ def importar_partidos(R, partidos, jugadores):
             for pid in resumen.get("pierden_proximo", []):
                 if pid in jugadores and isinstance(ronda, int):
                     jugadores[pid]["pierde_jornada"] = max(jugadores[pid].get("pierde_jornada") or 0, ronda + 1)
+                    jugadores[pid]["pierde_jornadas"] = sorted(set(jugadores[pid].get("pierde_jornadas") or []) | {ronda + 1})
             for pid in resumen["muertos"]:
                 if pid in jugadores:
                     jugadores[pid]["estado"] = "muerto"
@@ -97,6 +104,12 @@ def importar_partidos(R, partidos, jugadores):
             nuevos += 1
             if nuevos % 10 == 0:
                 print(f"  ... {nuevos} partidos nuevos", flush=True)
+    # si cambia el desfase de un torneo, los partidos ya importados se recolocan en su jornada
+    for p in partidos.values():
+        if "ronda_torneo" not in p:
+            p["ronda_torneo"] = p.get("ronda")
+        if isinstance(p["ronda_torneo"], int):
+            p["ronda"] = p["ronda_torneo"] + desf.get(int(p.get("torneo") or 0), 0)
     log(f"Partidos nuevos importados: {nuevos} (total {len(partidos)})")
     return {str(r): {"jugados": c[0], "total": c[1]} for r, c in sorted(calendario.items(), key=lambda x: (x[0] is None, x[0]))}
 
@@ -196,7 +209,9 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
             for jor, cuando, c in alins.get(uid, []):
                 if jor <= r and cuando <= f and (mejor is None or (jor, cuando) > mejor):
                     mejor, conv = (jor, cuando), c
-            valido = lambda p: dueno_uid(p, f) == uid and not (p in muerte and muerte[p] < f)
+            # no valen: los que ya no son suyos, los muertos y los lesionados que se pierden esta jornada
+            valido = lambda p: (dueno_uid(p, f) == uid and not (p in muerte and muerte[p] < f)
+                                and r not in (jugadores.get(p, {}).get("pierde_jornadas") or []))
             xi = [p for p in conv if valido(p)][:titulares]
             if len(xi) < titulares:
                 banca = sorted((p for p in candidatos[uid] if p not in xi and valido(p)),
@@ -216,8 +231,11 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
     # jornadas cerradas por el admin: {ronda: fecha de cierre}. Los partidos de esa ronda jugados
     # despues del cierre no puntuan (asi no cambian ingresos ni primas ya cobrados).
     cierres = {str(r): None for r in a_mano} if isinstance(a_mano, list) else {str(k): v for k, v in a_mano.items()}
+    canceladas = set()
     if web:
         cierres.update({str(k): v for k, v in (web.get("cierres") or {}).items()})
+        # jornadas canceladas por el admin: no dan puntos de clasificacion, ni dinero, ni primas
+        canceladas = {str(n) for n in (web.get("canceladas") or [])}
 
     # puntos de cada jugador por jornada (y, en la fase 2, para el manager que lo tenia ese dia)
     pj = defaultdict(lambda: defaultdict(float))
@@ -242,7 +260,8 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
         if r == "None" or int(r) < primera:
             continue
         jornadas.append({"n": int(r), "jugados": c["jugados"], "total": c["total"],
-                         "cerrada": c["jugados"] == c["total"] or str(r) in cierres})
+                         "cerrada": c["jugados"] == c["total"] or str(r) in cierres or str(r) in canceladas,
+                         "cancelada": str(r) in canceladas})
     nombres = sorted(managers)
     tabla = {n: {"nombre": n, "equipo_fumbbl": managers[n].get("equipo_fumbbl"), "por_jornada": {}, "ingresos": {},
                  "saldo_inicial": managers[n].get("saldo_inicial", 0), "jornada_alta": managers[n].get("jornada_alta", primera)}
@@ -260,7 +279,7 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
         pts, pts_clas = [], []
         for n in nombres:
             m = managers[n]
-            if j["n"] < m.get("jornada_alta", primera):
+            if j["n"] < m.get("jornada_alta", primera) or j.get("cancelada"):
                 p = None
             else:
                 p = round(pm[n].get(r, 0) if dueno else sum(puntos_jugadores.get(pid, {}).get(r, 0) for pid in m["jugadores"]), 2)
@@ -290,7 +309,7 @@ def clasificacion(R, partidos, jugadores, calendario, web=None):
         t["valor_plantilla"] = round(sum(jugadores[pid]["coste"] for pid in managers[n]["jugadores"]
                                          if jugadores.get(pid, {}).get("estado") == "activo") / 1000)
         t["jugadores"] = managers[n]["jugadores"]
-        t["puntuaron"] = {r: sorted(set(v)) for r, v in puntuaron[n].items() if int(r) >= t["jornada_alta"]}
+        t["puntuaron"] = {r: sorted(set(v)) for r, v in puntuaron[n].items() if int(r) >= t["jornada_alta"] and r not in canceladas}
     orden = sorted(tabla.values(), key=lambda t: -t["total"])
     for i, t in enumerate(orden, 1):
         t["puesto"] = i
@@ -333,8 +352,75 @@ def resumen_servidor(partidos, jugadores):
     return {"jug": jug, "muertes": muertes, "jugados": {r: sorted(v) for r, v in jugados.items()}, "equipos": equipos}
 
 
-def main():
-    R = F.reglas()
+def ligas_de_la_web():
+    """Ligas creadas en la web (multiliga). None si no se puede leer."""
+    try:
+        d = F.get(f"{WEB}/api/ligas")
+    except Exception:  # noqa: BLE001
+        d = None
+    return d.get("ligas") if isinstance(d, dict) and isinstance(d.get("ligas"), list) else None
+
+
+def migrar_datos_antiguos():
+    """Antes los datos de Fumbowl estaban en web/datos/; ahora cada liga tiene su carpeta web/datos/<liga>/."""
+    base = os.path.join(F.RAIZ, "web", "datos")
+    destino = os.path.join(base, "fumbowl")
+    if os.path.exists(os.path.join(base, "partidos.json")) and not os.path.exists(os.path.join(destino, "partidos.json")):
+        os.makedirs(destino, exist_ok=True)
+        for f in os.listdir(base):
+            if f.endswith(".json"):
+                os.replace(os.path.join(base, f), os.path.join(destino, f))
+        log("Datos de Fumbowl movidos a web/datos/fumbowl/")
+
+
+def config_liga(R, lg):
+    """Torneos que se importan de una liga: los guardados + los que esten en marcha en el grupo de FUMBBL,
+    menos los que el superadmin haya quitado. La primera vez se cogen los que no estan terminados."""
+    lid = lg["id"]
+    base = R.get("liga_fumbowl", {}) if lid == "fumbowl" else {}
+    carpeta = os.path.join(F.RAIZ, "web", "datos", lid)
+    guardada = F.cargar_json(os.path.join(carpeta, "config.json"), {}) or {}
+    grupo = lg.get("grupo_fumbbl") or base.get("grupo_fumbbl")
+    info = {}
+    for t in F.get(f"{F.API}/group/tournaments/{grupo}") or []:
+        if isinstance(t, dict) and t.get("id"):
+            info[t["id"]] = {"nombre": t.get("name"), "estado": t.get("status"), "tipo": t.get("type")}
+    torneos = set(guardada.get("torneos") or base.get("temporada_2026_torneos") or [])
+    en_marcha = {tid for tid, v in info.items() if v["estado"] != "Completed"}
+    # Torneos que aparecen con la temporada ya empezada (p. ej. playoffs): sus jornadas van detras de las que ya hay.
+    # El desfase se fija la primera vez y mapache515 puede cambiarlo desde la web.
+    desf = {int(k): int(v) for k, v in (guardada.get("desfases") or {}).items()}
+    excluidos = {int(x) for x in (lg.get("torneos_excluidos") or [])}
+    conocidos = set(guardada.get("conocidos") or guardada.get("torneos") or []) | torneos | excluidos   # todos los que ya se habian visto
+    if guardada.get("torneos"):
+        cal = F.cargar_json(os.path.join(carpeta, "calendario.json"), {}) or {}
+        ultima = max([int(r) for r in cal if str(r).lstrip("-").isdigit()] or [0])
+        for t in en_marcha - conocidos:
+            desf.setdefault(int(t), ultima)
+            log(f"  Torneo nuevo {t} ({(info.get(t) or {}).get('nombre')}): sus jornadas empiezan en la {ultima + 1}")
+    torneos |= en_marcha
+    torneos -= excluidos
+    conocidos |= en_marcha
+    desf.update({int(k): int(v) for k, v in (lg.get("desfases") or {}).items()})   # lo que haya puesto mapache515 en la web
+    cfg = {"nombre": lg.get("nombre") or base.get("nombre") or lid, "grupo_fumbbl": grupo,
+           "temporada_2026_torneos": sorted(torneos), "nombres": {tid: v["nombre"] for tid, v in info.items()},
+           "primera_jornada_que_puntua": base.get("primera_jornada_que_puntua", 1),
+           "jornadas_cerradas_a_mano": base.get("jornadas_cerradas_a_mano", []), "desfases": desf}
+    os.makedirs(carpeta, exist_ok=True)
+    F.guardar_json(os.path.join(carpeta, "config.json"), {"grupo": grupo, "torneos": sorted(torneos), "conocidos": sorted(conocidos), "desfases": {str(k): v for k, v in desf.items()}})
+    return cfg, info
+
+
+def procesar_liga(R_base, lg):
+    lid = lg["id"]
+    R = json.loads(json.dumps(R_base))
+    F.DATOS = os.path.join(F.RAIZ, "web", "datos", lid)
+    os.makedirs(F.DATOS, exist_ok=True)
+    log(f"===== Liga {lid}")
+    cfg, info = config_liga(R, lg)
+    if not cfg["temporada_2026_torneos"]:
+        log("  ! no hay torneos en marcha en ese grupo de FUMBBL")
+    R["liga_fumbowl"] = cfg
     partidos = F.cargar_json(os.path.join(F.DATOS, "partidos.json"), {})
     jugadores = F.cargar_json(os.path.join(F.DATOS, "jugadores.json"), {})
     if "--reprocesar" in sys.argv:
@@ -366,13 +452,37 @@ def main():
     if calendario:
         F.guardar_json(os.path.join(F.DATOS, "calendario.json"), calendario)
     cal = calendario or F.cargar_json(os.path.join(F.DATOS, "calendario.json"), {})
-    web = datos_de_la_web()
+    web = datos_de_la_web(lid)
     log("Managers leidos de la web: " + (str(sum(1 for m in web["miembros"] if m.get("estado") == "aprobado")) if web else "la liga aun no esta creada en la web"))
     clas, pts = clasificacion(R, partidos, jugadores, cal, web)
     F.guardar_json(os.path.join(F.DATOS, "clasificacion.json"), clas)
     F.guardar_json(os.path.join(F.DATOS, "servidor.json"), resumen_servidor(partidos, jugadores))
     F.guardar_json(os.path.join(F.DATOS, "puntos_jugadores.json"), pts)
+    F.guardar_json(os.path.join(F.DATOS, "estado.json"), {
+        "actualizado": AHORA, "partidos": len(partidos), "jugadores": len(jugadores), "managers": len(clas["managers"]),
+        "torneos": [{"id": tid, "nombre": (info.get(tid) or {}).get("nombre") or cfg["nombres"].get(tid, str(tid)),
+                     "estado": (info.get(tid) or {}).get("estado"), "desde": cfg["desfases"].get(int(tid), 0) + 1} for tid in cfg["temporada_2026_torneos"]],
+        "excluidos": lg.get("torneos_excluidos") or [], "ok": ok})
     log(f"Jugadores: {len(jugadores)} | managers en la clasificacion: {len(clas['managers'])}")
+    return ok
+
+
+def main():
+    R = F.reglas()
+    migrar_datos_antiguos()
+    ligas = ligas_de_la_web()
+    if not ligas:
+        log("No se pudo leer la lista de ligas de la web: se importa solo Fumbowl")
+        ligas = [{"id": "fumbowl"}]
+    ok = True
+    for lg in ligas:
+        if lg.get("archivada"):
+            continue   # temporada terminada: sus datos se quedan como estaban
+        try:
+            ok = procesar_liga(R, lg) and ok
+        except Exception as e:  # noqa: BLE001
+            ok = False
+            log(f"FALLO en la liga {lg.get('id')}: {e}")
     os.makedirs(os.path.join(F.RAIZ, "registro"), exist_ok=True)
     with open(os.path.join(F.RAIZ, "registro", "ultima_ejecucion.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(informe) + "\n")

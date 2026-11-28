@@ -68,14 +68,19 @@ async function atender(context) {
 async function listaLigas(env) {
   const ligas = await db.lista(env, "ligas");
   return { ligas: ligas.map((l) => ({ id: l._id, nombre: l.nombre, grupo_fumbbl: l.grupo_fumbbl, admin_nick: l.admin_nick,
-    n_managers: l.n_managers || 0, torneos_excluidos: l.torneos_excluidos || [], creada: l.creada })) };
+    n_managers: l.n_managers || 0, torneos_excluidos: l.torneos_excluidos || [], creada: l.creada,
+    archivada: !!l.archivada, temporada_siguiente: l.temporada_siguiente || null, temporada_anterior: l.temporada_anterior || null, desfases: l.desfases || {} })) };
 }
 
 // ---------------- consumo (solo superadmin) ----------------
 async function verUso(env, u) {
   if (!esSuper(env, u)) throw new Fallo("Solo mapache515", 403);
-  const docs = await db.consulta(env, "", "uso", { orden: ["__name__", "DESCENDING"], limite: 7 });
-  return { limites: LIMITES, dias: docs.map((d) => ({ dia: d._id, lecturas: d.lecturas || 0, escrituras: d.escrituras || 0, peticiones: d.peticiones || 0, liga: d.liga || {} })) };
+  // se leen directamente los 7 ultimos dias (sin consultas ordenadas, que en Firestore pueden pedir indices)
+  const dias = [];
+  for (let i = 0; i < 7; i++) dias.push(new Date(Date.now() - i * 86400e3).toLocaleString("sv-SE", { timeZone: "America/Los_Angeles" }).slice(0, 10));
+  const docs = await Promise.all(dias.map((d) => db.leer(env, `uso/${d}`).catch(() => null)));
+  return { limites: LIMITES, dias: dias.map((dia, i) => docs[i] ? { dia, lecturas: docs[i].lecturas || 0, escrituras: docs[i].escrituras || 0,
+    peticiones: docs[i].peticiones || 0, liga: docs[i].liga || {} } : null).filter(Boolean) };
 }
 
 // ---------------- quien soy ----------------
@@ -142,6 +147,7 @@ async function solicitar(context, u, b) {
   const lid = String(b.liga || "fumbowl");
   const p = await perfil(env, u);
   const liga = await cargarLiga(env, lid);
+  if (liga.archivada) throw new Fallo("Esta temporada ya ha terminado. Únete a la nueva temporada desde la pestaña Ligas");
   const prev = await db.leer(env, `ligas/${lid}/miembros/${u.uid}`);
   if (prev && ["pendiente", "aprobado"].includes(prev.estado)) throw new Fallo(prev.estado === "aprobado" ? "Ya estás en esta liga" : "Tu solicitud ya está pendiente");
   if (prev && prev.estado === "expulsado" && !prev.readmitible) throw new Fallo("Fuiste expulsado de esta liga. Solo el admin puede readmitirte");
@@ -173,6 +179,7 @@ async function admin(context, u, b) {
   const { env } = context;
   const lid = String(b.liga || "fumbowl");
   const liga = await cargarLiga(env, lid);
+  if (liga.archivada) throw new Fallo("Esta temporada ya ha terminado: la liga solo se puede consultar");
   const p = await db.leer(env, `usuarios/${u.uid}`);
   const nick = p ? p.nick : u.email;
   const sup = esSuper(env, u);
@@ -189,6 +196,46 @@ async function admin(context, u, b) {
     return m;
   };
 
+  // fin de la ronda de subasta actual (para sincronizarla con las jornadas). Las siguientes rondas van seguidas desde ahi.
+  if (a === "fin_subasta") {
+    const fin = new Date(String(b.fin || ""));
+    if (isNaN(fin)) throw new Fallo("Fecha no válida");
+    if (fin.getTime() < Date.now() + 3600e3) throw new Fallo("La fecha tiene que ser al menos dentro de una hora");
+    if (fin.getTime() > Date.now() + 60 * 86400e3) throw new Fallo("Como mucho, dentro de 60 días");
+    const nuevo = fin.toISOString();
+    const mer = { ...(liga.mercado || {}) };
+    const viejo = mer.fin_ronda;
+    mer.fin_ronda = nuevo;
+    const ops = [];
+    // las subastas abiertas de esta ronda (las que no estan en prorroga) pasan a terminar a la misma hora
+    if (viejo) for (const s of await db.lista(env, `ligas/${lid}/subastas`)) {
+      if (s.fin === viejo && s.fin > new Date().toISOString()) ops.push({ cambiar: `ligas/${lid}/subastas/${s._id}`, datos: { fin: nuevo } });
+    }
+    const mant = { ...(liga.mant || {}), proximo: nuevo < ((liga.mant || {}).proximo || "9") ? nuevo : (liga.mant || {}).proximo };
+    ops.push({ cambiar: `ligas/${lid}`, datos: { mercado: mer, mant } },
+      apunte(lid, u, nick, rol, "cambió el fin de la ronda de subasta", `Ahora termina el ${new Date(nuevo).toLocaleString("es-ES", { timeZone: "Europe/Madrid" })} (hora de España). Las siguientes rondas van seguidas desde ahí.`));
+    await db.lote(env, ops);
+    return { ok: true, fin_ronda: nuevo, subastas: ops.length - 2 };
+  }
+  // torneos de la liga: quitar / volver a anadir / en que jornada empieza (admin principal y mapache515)
+  if (a === "excluir_torneo" || a === "incluir_torneo" || a === "desfase_torneo") {
+    soloAdmin();
+    const t = Number(b.torneo);
+    if (!(t > 0)) throw new Fallo("Torneo no válido");
+    if (a === "desfase_torneo") {
+      const desde = parseInt(b.desde, 10);
+      if (!(desde >= 1 && desde <= 99)) throw new Fallo("Escribe la jornada en la que empieza (1 a 99)");
+      await db.lote(env, [{ cambiar: `ligas/${lid}`, datos: { desfases: { ...(liga.desfases || {}), [t]: desde - 1 } } },
+        apunte(lid, u, nick, rol, `cambió el torneo ${t}: su ronda 1 es la jornada ${desde}`, "Se aplica en la próxima importación.")]);
+      return { ok: true };
+    }
+    const ex = new Set((liga.torneos_excluidos || []).map(Number));
+    if (a === "excluir_torneo") ex.add(t); else ex.delete(t);
+    await db.lote(env, [{ cambiar: `ligas/${lid}`, datos: { torneos_excluidos: [...ex] } },
+      apunte(lid, u, nick, rol, (a === "excluir_torneo" ? "quitó" : "volvió a añadir") + " el torneo " + t,
+        a === "excluir_torneo" ? "Sus partidos dejan de contar desde la próxima importación." : "Sus partidos vuelven a contar desde la próxima importación.")]);
+    return { ok: true };
+  }
   if (a === "aprobar") {
     const m = await miembro();
     if (m.estado !== "pendiente") throw new Fallo("Esa solicitud no está pendiente");
@@ -431,7 +478,7 @@ async function superadmin(context, u, b) {
     let lid = String(b.id || nombre).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30);
     if (lid.length < 3) lid = "liga-" + grupo;
     const existentes = await db.lista(env, "ligas");
-    if (existentes.some((l) => Number(l.grupo_fumbbl) === grupo)) throw new Fallo("Ya hay una liga con ese código de FUMBBL");
+    if (existentes.some((l) => Number(l.grupo_fumbbl) === grupo && !l.archivada)) throw new Fallo("Ya hay una liga con ese código de FUMBBL");
     if (existentes.some((l) => l._id === lid)) lid = lid.slice(0, 24) + "-" + grupo;
     b.nombre = nombre; b.grupo = grupo;
     const ajustes = JSON.parse(JSON.stringify(reglasBase));
@@ -442,6 +489,44 @@ async function superadmin(context, u, b) {
         apunte(lid, u, p.nick, "superadmin", "creó la liga")]);
     } catch (e) { if (e.status === 409) throw new Fallo("Esa liga ya existe"); throw e; }
     return { ok: true, id: lid };
+  }
+  // Nueva temporada: la liga actual queda archivada (solo consulta) y se crea otra liga nueva con el mismo grupo de FUMBBL,
+  // las mismas reglas y el mismo admin, sin managers ni dinero. Los torneos de la temporada anterior no entran en la nueva.
+  if (b.accion === "nueva_temporada") {
+    const lid = String(b.liga || "");
+    const vieja = await cargarLiga(env, lid);
+    if (vieja.archivada) throw new Fallo("Esa temporada ya está terminada");
+    const nombre = String(b.nombre || "").trim().slice(0, 60);
+    if (!nombre) throw new Fallo("Escribe el nombre de la nueva temporada");
+    let nid = nombre.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30);
+    if (nid.length < 3) nid = lid + "-nueva";
+    const existentes = await db.lista(env, "ligas");
+    while (existentes.some((l) => l._id === nid)) nid = nid.slice(0, 26) + "-" + Math.floor(Math.random() * 900 + 100);
+    const estadoViejo = (await estatico(context, "estado", lid)) || {};
+    const anteriores = new Set([...(vieja.torneos_excluidos || []), ...((estadoViejo.torneos || []).map((t) => t.id))].map(Number).filter((x) => x > 0));
+    const miembros = (await db.lista(env, `ligas/${lid}/miembros`)).filter((x) => x.estado === "aprobado");
+    const ahora = ahoraIso();
+    const ops = [
+      { poner: `ligas/${nid}`, soloSiNoExiste: true, datos: { nombre, grupo_fumbbl: vieja.grupo_fumbbl || null, admin_uid: vieja.admin_uid, admin_nick: vieja.admin_nick,
+        coadmins: vieja.coadmins || [], cierres: {}, canceladas: {}, ajustes: vieja.ajustes || {}, creada: ahora, n_managers: 0,
+        torneos_excluidos: [...anteriores], temporada_anterior: lid } },
+      { cambiar: `ligas/${lid}`, datos: { archivada: true, archivada_fecha: ahora, temporada_siguiente: nid } },
+      apunte(lid, u, p.nick, "superadmin", "terminó la temporada", `Nueva temporada: ${nombre}. Esta liga queda solo para consulta.`),
+      apunte(nid, u, p.nick, "superadmin", "empezó la nueva temporada", `Viene de ${vieja.nombre}. Mismas reglas y mismo admin; los managers tienen que volver a pedir unirse.`),
+    ];
+    for (const mb of miembros) avisar(context, ops, mb._id, nid, `Empieza la nueva temporada de ${vieja.nombre}: ${nombre}. Entra en la pestaña Ligas y pide unirte`, "liga");
+    try { await db.lote(env, ops); } catch (e) { if (e.status === 409) throw new Fallo("Ya existe una liga con ese nombre"); throw e; }
+    return { ok: true, id: nid };
+  }
+  // jornada en la que empieza un torneo (p. ej. playoffs: detras de la ultima jornada de la liga regular)
+  if (b.accion === "desfase_torneo") {
+    const lid = String(b.liga || "");
+    const liga = await cargarLiga(env, lid);
+    const t = Number(b.torneo), desde = parseInt(b.desde, 10);
+    if (!(t > 0) || !(desde >= 1 && desde <= 99)) throw new Fallo("Escribe la jornada en la que empieza (1 a 99)");
+    await db.lote(env, [{ cambiar: `ligas/${lid}`, datos: { desfases: { ...(liga.desfases || {}), [t]: desde - 1 } } },
+      apunte(lid, u, p.nick, "superadmin", `cambió el torneo ${t}: su ronda 1 es la jornada ${desde}`, "Se aplica en la próxima importación.")]);
+    return { ok: true };
   }
   if (b.accion === "excluir_torneo" || b.accion === "incluir_torneo") {
     const lid = String(b.liga || "");

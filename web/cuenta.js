@@ -274,6 +274,8 @@ function vistaAdmin() {
       ${canc ? `<span class="chip muerto">cancelada</span>${b("restaurar_jornada", j.n, "Restaurar")}`
         : (cierres[j.n] ? `<span class="chip cerrada">cerrada a mano ${esc(cierres[j.n].replace("T", " "))}</span>${b("abrir_jornada", j.n, "Reabrir")}`
           : j.cerrada ? `<span class="chip cerrada">terminada</span>` : b("cerrar_jornada", j.n, "Dar por terminada")) + b("cancelar_jornada", j.n, "Cancelar jornada", "peligro")}</div>`; }).join("")}</div>
+  ${cajaSubastas()}
+  ${soyAdminPrincipal() ? cajaTorneos() : ""}
   <div class="caja"><h3>Ajustes de la liga</h3><p class="sub">Para listas (por ejemplo primas) escribe los números separados por comas. Los cambios quedan en el Historial.</p>
     ${Object.entries(SECCIONES).map(([sec, titulo]) => {
       const filas = ajustesPlanos(mezclar(REGLAS_BASE || {}, C.liga.ajustes)).filter(([r]) => r.startsWith(sec + ".") && INFO[r]);
@@ -291,6 +293,40 @@ function vistaAdmin() {
     }).join("")}</div>`;
 }
 
+// fin de la ronda de subasta: el admin la sincroniza con las jornadas
+function cajaSubastas() {
+  const mer = C.liga.mercado || {};
+  const dias = ((C.liga.ajustes || {}).mercado || {}).subasta_dias_por_ronda || 14;
+  const local = (iso) => { const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+  return `<div class="caja"><h3>Subastas</h3>
+    <p class="sub">Cada ronda de subasta dura ${dias} días y la siguiente empieza justo cuando acaba la anterior. Aquí puedes mover el final de la ronda actual para que coincida con las jornadas; las siguientes rondas irán seguidas desde esa hora. Las pujas en prórroga no se tocan.</p>
+    ${mer.fin_ronda ? `<p>Ronda ${mer.ronda || 1}: termina el <b>${fecha(mer.fin_ronda)}</b></p>` : `<p class="sub">La primera ronda empezará cuando alguien abra el Mercado.</p>`}
+    <div class="fila"><span>Nuevo final (hora de tu dispositivo):</span><input type="datetime-local" id="finSubasta" value="${mer.fin_ronda ? local(mer.fin_ronda) : ""}">
+      <button class="btn" id="guardarFinSubasta">Guardar</button></div></div>`;
+}
+
+// torneos de FUMBBL de la liga (lo que se leyo en la ultima importacion)
+const ESTADO_LIGA = {};
+function cajaTorneos() {
+  if (ESTADO_LIGA[LIGA] === undefined) {
+    ESTADO_LIGA[LIGA] = null;
+    fetch(`datos/${LIGA}/estado.json?v=${Date.now()}`).then((r) => (r.ok ? r.json() : false)).catch(() => false)
+      .then((e) => { ESTADO_LIGA[LIGA] = e; window.pintar(); });
+  }
+  const e = ESTADO_LIGA[LIGA];
+  const ex = new Set((C.liga.torneos_excluidos || []).map(Number));
+  const desf = C.liga.desfases || {};
+  return `<div class="caja"><h3>Torneos</h3>
+    <p class="sub">Los torneos de FUMBBL que cuentan en esta liga. Los torneos nuevos del grupo (por ejemplo, unos playoffs) entran solos en la siguiente importación, y sus jornadas van detrás de las que ya hay. Si no quieres que cuenten, quítalos. Los cambios se aplican en la próxima importación.</p>
+    ${e === null ? `<p class="sub">Cargando…</p>` : !e ? `<p class="sub">Todavía no se ha hecho ninguna importación de esta liga.</p>`
+      : e.torneos.filter((t) => !ex.has(Number(t.id))).map((t) => `<div class="fila" style="margin:3px 0"><span>${esc(t.nombre)}</span> <span class="sub">${esc(t.estado || "")} · ronda 1 = jornada</span>
+        <input type="number" min="1" max="99" value="${desf[t.id] !== undefined ? desf[t.id] + 1 : (t.desde || 1)}" data-adesde="${t.id}" style="width:58px;padding:2px 6px">
+        <button class="btn sec" data-acc="desfase_torneo" data-uid="${t.id}">Cambiar</button>
+        <button class="btn sec" data-acc="excluir_torneo" data-uid="${t.id}">Quitar</button></div>`).join("")}
+    ${[...ex].map((t) => `<div class="fila" style="margin:3px 0;opacity:.65"><span>${esc(((e && e.torneos.find((x) => Number(x.id) === t)) || {}).nombre || "Torneo " + t)} (quitado)</span>
+      <button class="btn sec" data-acc="incluir_torneo" data-uid="${t}">Volver a añadir</button></div>`).join("")}</div>`;
+}
+
 async function accionAdmin(acc, uid) {
   const m = C.miembros.find((x) => x.uid === uid);
   const nom = m ? m.nick : uid;
@@ -298,9 +334,16 @@ async function accionAdmin(acc, uid) {
     expulsar: `¿Expulsar a ${nom}? Sus jugadores quedarán libres y su dinero y su clasificación desaparecerán. No se puede deshacer.`,
     ceder: `¿Ceder el puesto de admin a ${nom}? Dejarás de ser admin.`, cerrar_jornada: `¿Dar por terminada la jornada ${uid}?`, abrir_jornada: `¿Reabrir la jornada ${uid}?`,
     cancelar_jornada: `¿Cancelar la jornada ${uid}? No dará puntos de clasificación, ni dinero, ni primas a nadie. Se puede restaurar después.`,
-    restaurar_jornada: `¿Restaurar la jornada ${uid}? Volverá a contar para la clasificación y el dinero.` };
+    restaurar_jornada: `¿Restaurar la jornada ${uid}? Volverá a contar para la clasificación y el dinero.`,
+    excluir_torneo: "¿Quitar este torneo de la liga? Sus partidos dejarán de contar desde la próxima importación (puntos, clasificación y dinero se recalculan).",
+    incluir_torneo: "¿Volver a añadir este torneo? Sus partidos volverán a contar desde la próxima importación.",
+    desfase_torneo: "¿Cambiar la jornada en la que empieza este torneo? Sus partidos se recolocarán en la próxima importación." };
   const cuerpo = { liga: LIGA, accion: acc, uid };
   if (["cerrar_jornada", "abrir_jornada", "cancelar_jornada", "restaurar_jornada"].includes(acc)) { cuerpo.jornada = uid; delete cuerpo.uid; }
+  if (["excluir_torneo", "incluir_torneo", "desfase_torneo"].includes(acc)) {
+    cuerpo.torneo = uid; delete cuerpo.uid;
+    if (acc === "desfase_torneo") cuerpo.desde = (document.querySelector(`[data-adesde="${CSS.escape(uid)}"]`) || {}).value;
+  }
   if (acc === "nick") { const n = prompt(`Nuevo nick para ${nom}:`, nom); if (!n) return; cuerpo.nick = n; }
   else if (textos[acc] && !confirm(textos[acc])) return;
   try {
@@ -312,6 +355,22 @@ async function accionAdmin(acc, uid) {
 
 // enganches despues de pintar cada vista
 window.trasPintar = () => {
+  const fs = $("#guardarFinSubasta");
+  if (fs) fs.onclick = async () => {
+    const v = $("#finSubasta").value;
+    if (!v) return aviso("Elige una fecha y hora");
+    const iso = new Date(v).toISOString();
+    if (!confirm(`¿La ronda de subasta actual terminará el ${new Date(iso).toLocaleString()}? Las siguientes rondas irán seguidas desde ahí.`)) return;
+    try { const r = await api("admin", { liga: LIGA, accion: "fin_subasta", fin: iso }); aviso(`Hecho. ${r.subastas} subastas cambiadas`); await recargarLiga(); window.pintar(); }
+    catch (e) { aviso(e.message); }
+  };
+  // temporada terminada: aviso arriba en todas las pestanas
+  if (C.liga && C.liga.archivada && !$("#avisoArchivada")) {
+    const d = document.createElement("div");
+    d.id = "avisoArchivada"; d.className = "aviso";
+    d.innerHTML = `Esta temporada ya ha terminado: solo se puede consultar.${C.liga.temporada_siguiente ? ` <a href="?l=${encodeURIComponent(C.liga.temporada_siguiente)}" style="color:var(--oro)">Ir a la nueva temporada</a>` : ""}`;
+    $("#vista").prepend(d);
+  }
   if (window.trasPintarMercado) window.trasPintarMercado();
   if (window.trasPintarLigas) window.trasPintarLigas();
   const n = $("#abrirNick"); if (n) n.onclick = pedirNick;

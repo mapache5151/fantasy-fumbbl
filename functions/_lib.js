@@ -141,9 +141,10 @@ async function fs(env, metodo, url, cuerpo) {
   const j = await r.json();
   if (r.ok) contar(url, cuerpo, j);
   if (!r.ok) {
-    const msg = j.error && j.error.message || "error";
-    throw new Fallo(/FAILED_PRECONDITION|ALREADY_EXISTS|does not match|already exists/i.test(msg + (j.error && j.error.status)) ? "conflicto" : "Error de la base de datos: " + msg,
-      /FAILED_PRECONDITION|ALREADY_EXISTS/.test(j.error && j.error.status) ? 409 : 500);
+    const err = (Array.isArray(j) ? (j[0] || {}).error : j.error) || {};   // runQuery devuelve una lista
+    const msg = err.message || "error";
+    throw new Fallo(/FAILED_PRECONDITION|ALREADY_EXISTS|does not match|already exists/i.test(msg + err.status) ? "conflicto" : "Error de la base de datos: " + msg,
+      /FAILED_PRECONDITION|ALREADY_EXISTS/.test(err.status) ? 409 : 500);
   }
   return j;
 }

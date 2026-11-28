@@ -52,7 +52,9 @@ const ruta = (X, r) => `ligas/${X.lid}/${r}`;
 
 export function disponible(X, m) { return r1((m.saldo || 0) + (X.ingresos[m.nick] || 0)); }
 
+export const ARCHIVADA = "Esta temporada ya ha terminado: la liga solo se puede consultar";
 async function miembroActivo(X, uid) {
+  if (X.liga.archivada) throw new Fallo(ARCHIVADA);
   const m = await db.leer(X.env, ruta(X, `miembros/${uid}`));
   if (!m || m.estado !== "aprobado") throw new Fallo("No estás dentro de esta liga", 403);
   return m;
@@ -136,6 +138,7 @@ export async function mantenimiento(context, lid, { forzar = false } = {}) {
   const ahora = ahoraIso();
   const mant = X.liga.mant || {};
   const datos = String(X.clas.actualizado || "");
+  if (X.liga.archivada) return { ok: true, saltado: true, archivada: true };   // temporada terminada: no se toca nada
   if (!forzar && mant.proximo && ahora < mant.proximo && mant.datos === datos) return { ok: true, saltado: true };
 
   const [mapa, subastas] = await Promise.all([leerMapa(env, lid), db.lista(env, ruta(X, "subastas"))]);
@@ -242,7 +245,11 @@ export async function mantenimiento(context, lid, { forzar = false } = {}) {
     const ocupados = new Set([...Object.keys(P), ...abiertas.map((s) => s._id)]);
     const libres = Object.keys(X.J).filter((pid) => X.fichable(pid) && !ocupados.has(pid) && X.precio(pid) > 0);
     const n = Math.min(Number(mc.subasta_jugadores_por_ronda || 10), libres.length);
-    const fin = sumarDias(ahora, Number(mc.subasta_dias_por_ronda || 14));
+    // las rondas van seguidas: la nueva termina N dias despues del fin de la anterior (asi siguen sincronizadas con las jornadas
+    // aunque nadie entre justo cuando acaba una ronda). La primera ronda cuenta desde ahora.
+    const dias = Number(mc.subasta_dias_por_ronda || 14);
+    let fin = mer.fin_ronda ? sumarDias(mer.fin_ronda, dias) : sumarDias(ahora, dias);
+    while (fin <= ahora) fin = sumarDias(fin, dias);
     for (let i = 0; i < n; i++) {
       const k = i + (crypto.getRandomValues(new Uint32Array(1))[0] % (libres.length - i));
       [libres[i], libres[k]] = [libres[k], libres[i]];
