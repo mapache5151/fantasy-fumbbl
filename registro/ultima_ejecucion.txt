@@ -1,8 +1,6 @@
-Importacion: 2026-11-28T09:57Z
-Datos de Fumbowl movidos a web/datos/fumbowl/
-No se pudo leer la lista de ligas de la web: se importa solo Fumbowl
+Importacion: 2026-11-28T09:59Z
 ===== Liga fumbowl
-Reprocesando todos los partidos desde cero
-Partidos nuevos importados: 156 (total 156)
-Managers leidos de la web: 3
-Jugadores: 1619 | managers en la clasificacion: 3
+Partidos nuevos importados: 0 (total 156)
+Equipos revisados: 112, despedidos nuevos: 0
+Managers leidos de la web: 4
+Jugadores: 1619 | managers en la clasificacion: 4
