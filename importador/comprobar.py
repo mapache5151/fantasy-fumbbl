@@ -21,8 +21,6 @@ def match(mid):
 
 
 def main():
-    if os.path.isdir(os.path.join(F.RAIZ, "web", "datos", "fumbowl")):
-        F.DATOS = os.path.join(F.RAIZ, "web", "datos", sys.argv[1] if len(sys.argv) > 1 else "fumbowl")
     partidos = F.cargar_json(os.path.join(F.DATOS, "partidos.json"), {})
     jugadores = F.cargar_json(os.path.join(F.DATOS, "jugadores.json"), {})
     lineas, mal_td, dif_bajas, total = [], 0, 0, 0
