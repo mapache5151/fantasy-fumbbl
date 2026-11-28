@@ -10,6 +10,7 @@ const app = initializeApp({
   authDomain: "fantasy-fumbbl.firebaseapp.com",
   projectId: "fantasy-fumbbl",
   appId: "1:613206493240:web:76764445bf3ec3f5ea3ecd",
+  messagingSenderId: "613206493240",   // necesario para las notificaciones al movil
 });
 const auth = getAuth(app);
 export const LIGA = window.LIGA_ACTUAL || "fumbowl";

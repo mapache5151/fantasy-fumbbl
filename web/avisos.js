@@ -50,25 +50,50 @@ async function abrirAvisos() {
   const cp = m.querySelector("#cajaPush");
   if (!("Notification" in window) || !("serviceWorker" in navigator)) {
     cp.innerHTML = `<span class="sub">${esIOS && !instalada() ? "Para recibir notificaciones en el móvil, instala primero la app (botón 📲 Instalar)." : "Este navegador no permite notificaciones."}</span>`;
-  } else if (Notification.permission === "granted") {
-    cp.innerHTML = `<span class="sub">✅ Notificaciones activadas en este dispositivo.</span>`;
-    activarPush(false);
   } else if (Notification.permission === "denied") {
     cp.innerHTML = `<span class="sub">Has bloqueado las notificaciones. Puedes permitirlas en los ajustes del navegador o del móvil.</span>`;
+  } else pintarPush(cp);
+}
+
+const pushActivo = () => { try { return localStorage.getItem("push") === "si"; } catch (e) { return false; } };
+const marcarPush = (si) => { try { localStorage.setItem("push", si ? "si" : "no"); } catch (e) { /* nada */ } };
+
+function pintarPush(cp) {
+  if (Notification.permission === "granted" && pushActivo()) {
+    cp.innerHTML = `<span class="sub">✅ Notificaciones activadas en este dispositivo.</span> <button class="btn sec" id="quitarPush">Desactivar notificaciones</button>`;
+    cp.querySelector("#quitarPush").onclick = async () => { if (await desactivarPush()) pintarPush(cp); };
+    activarPush(false);   // renueva el token por si ha cambiado
   } else {
     cp.innerHTML = `<button class="btn" id="activarPush">Recibir notificaciones en este dispositivo</button>`;
-    cp.querySelector("#activarPush").onclick = async () => { if (await activarPush(true)) cp.innerHTML = `<span class="sub">✅ Notificaciones activadas.</span>`; };
+    cp.querySelector("#activarPush").onclick = async () => { if (await activarPush(true)) pintarPush(cp); };
   }
+}
+
+async function mensajeria() {
+  const reg = registro || (await navigator.serviceWorker.ready);
+  const { getApp } = await import("https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js");
+  const fm = await import("https://www.gstatic.com/firebasejs/11.0.2/firebase-messaging.js");
+  return { reg, fm, m: fm.getMessaging(getApp()) };
+}
+
+async function desactivarPush() {
+  try {
+    const { reg, fm, m } = await mensajeria();
+    const token = await fm.getToken(m, { vapidKey: VAPID, serviceWorkerRegistration: reg }).catch(() => null);
+    if (token) await api("push", { token, quitar: true });
+    await fm.deleteToken(m).catch(() => {});
+    marcarPush(false);
+    aviso("Notificaciones desactivadas en este dispositivo");
+    return true;
+  } catch (e) { aviso("No se pudieron desactivar las notificaciones: " + (e.message || e)); return false; }
 }
 
 async function activarPush(pedir) {
   try {
     if (pedir && (await Notification.requestPermission()) !== "granted") { aviso("Sin permiso no se pueden enviar notificaciones"); return false; }
-    const reg = registro || (await navigator.serviceWorker.ready);
-    const { getApp } = await import("https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js");
-    const { getMessaging, getToken } = await import("https://www.gstatic.com/firebasejs/11.0.2/firebase-messaging.js");
-    const token = await getToken(getMessaging(getApp()), { vapidKey: VAPID, serviceWorkerRegistration: reg });
-    if (token) await api("push", { token });
+    const { reg, fm, m } = await mensajeria();
+    const token = await fm.getToken(m, { vapidKey: VAPID, serviceWorkerRegistration: reg });
+    if (token) { await api("push", { token }); marcarPush(true); }
     return !!token;
   } catch (e) { if (pedir) aviso("No se pudieron activar las notificaciones: " + (e.message || e)); return false; }
 }

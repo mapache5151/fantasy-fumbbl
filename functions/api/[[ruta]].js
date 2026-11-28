@@ -42,7 +42,7 @@ async function atender(context) {
     const b = await request.json().catch(() => ({}));
     if (accion === "registro") return json(await registro(env, u, b));
     if (accion === "avisos_leidos") return json(await avisosLeidos(env, u.uid));
-    if (accion === "push") return json(await guardarToken(env, u.uid, b.token));
+    if (accion === "push") return json(await guardarToken(env, u.uid, b.token, !!b.quitar));
     if (accion === "solicitar") return json(await solicitar(context, u, b));
     if (accion === "admin") return json(await admin(context, u, b));
     if (accion === "superadmin") return json(await superadmin(context, u, b));

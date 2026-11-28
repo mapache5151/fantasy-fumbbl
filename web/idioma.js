@@ -179,6 +179,8 @@
     ["Actualizado:", "Updated:"], ["Puja de", "Bid by"], ["gana", "wins"], ["Plantilla de", "Squad of"],
     ["protegido frente a traspasos y a la cláusula de", "protected against transfers and against the clause of"],
     ["protegido frente a cláusulas y traspasos", "protected against clauses and transfers"],
+    ["Desactivar notificaciones", "Turn off notifications"], ["Notificaciones desactivadas en este dispositivo", "Notifications turned off on this device"],
+    ["No se pudieron desactivar las notificaciones:", "Couldn't turn off notifications:"],
     // ---- confirmaciones
     ["¿Aceptar la oferta?", "Accept the offer?"], ["¿Rechazar la oferta?", "Reject the offer?"], ["¿Cancelar tu oferta?", "Cancel your offer?"],
     ["¿Enviar la oferta a", "Send the offer to"], ["¿Pagar la cláusula de", "Pay the clause of"], ["El jugador pasará a ser tuyo ya.", "The player becomes yours right away."],

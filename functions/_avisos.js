@@ -42,12 +42,12 @@ export async function avisosLeidos(env, uid) {
   await db.lote(env, [{ cambiar: `usuarios/${uid}`, datos: { avisos_nuevos: 0 } }]);
   return { ok: true };
 }
-export async function guardarToken(env, uid, token) {
+export async function guardarToken(env, uid, token, quitar = false) {
   token = String(token || "");
   if (token.length < 20 || token.length > 400) return { ok: false };
   const u = await db.leer(env, `usuarios/${uid}`);
   if (!u) return { ok: false };
-  const tokens = [...new Set([...(u.tokens || []), token])].slice(-5);
+  const tokens = quitar ? (u.tokens || []).filter((t) => t !== token) : [...new Set([...(u.tokens || []), token])].slice(-5);
   await db.lote(env, [{ cambiar: `usuarios/${uid}`, datos: { tokens } }]);
   return { ok: true };
 }

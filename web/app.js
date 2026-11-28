@@ -150,7 +150,7 @@ function vistaJugadores() {
   const [, valor] = ORDEN[estado.orden] || ORDEN.tot;
   const signo = estado.desc ? -1 : 1;
   const lista = Object.entries(D.jug)
-    .filter(([pid, j]) => (!estado.division || j.division === estado.division) &&
+    .filter(([pid, j]) => j.tipo !== "Star" && (!estado.division || j.division === estado.division) &&
       (!q || (j.nombre || "").toLowerCase().includes(q) || (j.equipo_nombre || "").toLowerCase().includes(q) || (j.entrenador || "").toLowerCase().includes(q)))
     .map(([pid, j]) => { const p = D.pts[pid] || {}; const vs = Object.values(p); return { pid, j, tot: vs.reduce((a, b) => a + b, 0), media: mediaJugador(pid), dueno: due[pid] || "" }; })
     .sort((a, b) => { const va = valor(a), vb = valor(b); return va < vb ? -signo : va > vb ? signo : b.tot - a.tot; })
