@@ -62,13 +62,8 @@ function statsJugador(j, pid) {
 }
 window.statsJugador = statsJugador;
 
-// icono de FUMBBL (con permiso): tira de 4 columnas (se usa la primera) y una fila por variante
-function iconoJugador(j, tam = 30) {
-  if (!j || !j.icono) return "";
-  const filas = j.icono_filas || 1, fila = j.icono_fila || 0;
-  const y = filas > 1 ? (fila / (filas - 1)) * 100 : 0;
-  return `<span class="icono" style="width:${tam}px;height:${tam}px;background-image:url(iconos/${j.icono}.png);background-size:400% ${filas * 100}%;background-position:0 ${y}%"></span>`;
-}
+// sin iconos de jugadores (FUMBBL ya no permite usar sus sprites)
+function iconoJugador() { return ""; }
 window.iconoJugador = iconoJugador;
 
 // primera jornada sin terminar

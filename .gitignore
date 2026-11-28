@@ -8,3 +8,5 @@ resultado_*.txt
 *.bat
 cache_repeticiones/
 cache_partidos/
+# Iconos de FUMBBL: ya no se pueden usar
+web/iconos/

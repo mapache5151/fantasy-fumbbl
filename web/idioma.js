@@ -194,7 +194,7 @@
     ["Contraoferta enviada", "Counter-offer sent"], ["Contraoferta", "Counter-offer"], ["contraofertada", "countered"], ["te hace una contraoferta:", "makes you a counter-offer:"],
     ["Cambia los jugadores o el dinero. La oferta original quedará en el historial como «contraofertada».", "Change the players or the money. The original offer will stay in the history as «countered»."],
     ["Mensaje para", "Message for"], ["Mensaje (opcional)", "Message (optional)"], ["(opcional)", "(optional)"], ["Pides a", "You ask from"],
-    ["Gracias a", "Thanks to"], ["por permitirnos usar sus sprites y a Fumbowl por apoyar el proyecto.", "for letting us use their sprites, and to Fumbowl for supporting the project."],
+    ["Gracias a", "Thanks to"], ["Fumbowl por apoyar el proyecto.", "Fumbowl for supporting the project."],
     ["Reglas de la liga", "League rules"], ["Así está configurada esta liga. Solo el admin puede cambiar las reglas, y cada cambio queda en el Historial.", "This is how this league is set up. Only the admin can change the rules, and every change is recorded in the Log."],
     ["Ajustes cambiados por el admin:", "Settings changed by the admin:"], ["(marcados en dorado, con el valor por defecto debajo).", "(marked in gold, with the default value below)."],
     ["Cómo se ganan los puntos", "How points are scored"], ["Intercepción", "Interception"], ["Partido", "Match"], ["Balón", "Ball"], ["Violencia", "Violence"], ["Penalizaciones", "Penalties"],
@@ -265,6 +265,7 @@
     ["subastas cambiadas", "auctions changed"], ["cambió el fin de la ronda de subasta", "changed the end of the auction round"], ["Ahora termina el", "It now ends on"],
     ["(hora de España). Las siguientes rondas van seguidas desde ahí.", "(Spain time). The following rounds run back to back from there."],
     ["Fecha no válida", "Invalid date"], ["La fecha tiene que ser al menos dentro de una hora", "The date must be at least one hour from now"], ["Como mucho, dentro de 60 días", "At most 60 days from now"],
+    ["Proyecto hecho por fans, sin ninguna relación con FUMBBL.", "Fan-made project, not affiliated with FUMBBL in any way."],
     // ---- confirmaciones
     ["¿Aceptar la oferta?", "Accept the offer?"], ["¿Rechazar la oferta?", "Reject the offer?"], ["¿Cancelar tu oferta?", "Cancel your offer?"],
     ["¿Enviar la oferta a", "Send the offer to"], ["¿Pagar la cláusula de", "Pay the clause of"], ["El jugador pasará a ser tuyo ya.", "The player becomes yours right away."],

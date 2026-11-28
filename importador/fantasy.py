@@ -208,7 +208,7 @@ def leer_partido(rep, R):
                               "pa": j.get("passing"), "av": j.get("armour"),
                               "habilidades": list(j.get("skillArray") or []),
                               "lesiones": list(j.get("lastingInjuries") or []),
-                              **_icono(j, pp)}
+                              }
     _repartir_coste_parejas(jugadores)
     detalle = {}
 
