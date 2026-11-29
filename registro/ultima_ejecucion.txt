@@ -1,5 +1,6 @@
-Importacion: 2026-11-28T14:04Z
-Reprocesando todos los partidos desde cero
-Partidos nuevos importados: 156 (total 156)
+Importacion: 2026-11-29T08:09Z
+===== Liga fumbowl
+Partidos nuevos importados: 1 (total 157)
+Equipos revisados: 112, despedidos nuevos: 0
 Managers leidos de la web: 5
-Jugadores: 1619 | managers en la clasificacion: 5
+Jugadores: 1620 | managers en la clasificacion: 5
